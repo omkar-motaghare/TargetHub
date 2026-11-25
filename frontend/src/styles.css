@@ -628,3 +628,66 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 .issue-badge.warning { color: var(--reserved); }
 @media (max-width: 640px) { .kv { grid-template-columns: 1fr; } .kv dt { margin-top: 0.4rem; } }
 .capability-actions { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; }
+
+/* Target tiles */
+.tile-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+	gap: 1rem;
+	margin-top: 0.9rem;
+}
+
+.tile {
+	display: flex;
+	flex-direction: column;
+	gap: 0.65rem;
+	background: var(--bg-card);
+	border: 1px solid var(--line);
+	border-top: 4px solid var(--disabled);
+	border-radius: 14px;
+	padding: 1rem;
+	box-shadow: var(--shadow);
+}
+
+.tile.available { border-top-color: var(--success); }
+.tile.reserved { border-top-color: var(--reserved); }
+.tile.maintenance { border-top-color: var(--accent); }
+
+.tile-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.6rem;
+}
+
+.tile-head .target-name {
+	font-size: 1.1rem;
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+
+.tile-desc { margin: 0; }
+
+.tile-details {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 0.2rem 0.8rem;
+	margin: 0;
+	font-size: 0.92rem;
+}
+
+.tile-details dt { color: var(--muted); }
+.tile-details dd { margin: 0; overflow-wrap: anywhere; }
+
+.tile-status {
+	margin-top: auto;
+	padding-top: 0.6rem;
+	border-top: 1px solid var(--line);
+	font-size: 0.92rem;
+}
+
+.tile-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}

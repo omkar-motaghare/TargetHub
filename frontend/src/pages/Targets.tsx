@@ -268,77 +268,98 @@ export default function Targets() {
         )}
       </div>
 
-      <div className="list">
-        {!loading && visible.length === 0 && (
-          <div className="card empty">{targets.length ? 'No targets match the filters.' : 'No targets yet. An admin can add them under Admin → Targets.'}</div>
-        )}
+      {!loading && visible.length === 0 && (
+        <div className="card empty">{targets.length ? 'No targets match the filters.' : 'No targets yet. An admin can add them under Admin → Targets.'}</div>
+      )}
+      <div className="tile-grid">
         {visible.map((target) => {
           const state = targetState(target)
           const availability = target.availability
           const isMine = mine.some((item) => item.target_id === target.id)
+          const details: [string, string | null | undefined][] = [
+            ['Vendor', target.vendor],
+            ['Model', target.board_model],
+            ['Lab', target.lab_name],
+            ['Location', target.location],
+            ['Serial no.', target.serial_number],
+          ]
+          const status =
+            state === 'maintenance' || state === 'retired'
+              ? `${state === 'maintenance' ? 'In maintenance' : 'Retired'}${availability?.reason ? `: ${availability.reason}` : ''}`
+              : availability?.reserved_by
+                ? `${isMine ? 'You have it' : `Reserved by ${availability.reserved_by}`} until ${prettyTime(availability.reserved_until)} (${relativeTime(availability.reserved_until)})`
+                : availability?.next_reservation_at
+                  ? `Free now · next booking ${prettyTime(availability.next_reservation_at)} by ${availability.next_reserved_by}`
+                  : 'Free'
           return (
-            <article key={target.id} className="list-item stacked target-card">
-              <div className="row-between">
-                <div>
-                  <div className="target-name">{target.name}</div>
-                  {[target.vendor, target.board_model, target.lab_name, target.location].some(Boolean) && (
-                    <div className="muted">
-                      {[target.vendor, target.board_model, target.lab_name, target.location].filter(Boolean).join(' · ')}
-                    </div>
-                  )}
-                </div>
+            <article key={target.id} className={`tile ${state}`} aria-label={`target ${target.name}`}>
+              <header className="tile-head">
+                <div className="target-name">{target.name}</div>
                 <StateBadge state={state} />
-              </div>
+              </header>
 
-              {target.description && <div className="muted small">{target.description}</div>}
+              {target.description && <p className="muted small tile-desc">{target.description}</p>}
 
-              <div className="chip-row">
-                {(target.tags || []).map((item) => (
-                  <button key={item} type="button" className={`chip tag ${tag === item ? 'active' : ''}`} onClick={() => setTag(item)}>
-                    #{item}
-                  </button>
+              <dl className="tile-details">
+                {details.filter(([, value]) => value).map(([label, value]) => (
+                  <React.Fragment key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </React.Fragment>
                 ))}
-                {(target.capabilities || []).filter((capability) => capability.enabled).map((capability) => (
-                  <span key={capability.id} className={`inline-note ${capability.mode === 'simulated' ? 'warn' : ''}`}
-                    title={capability.mode === 'simulated' ? 'Simulated: no real hardware behind this capability' : undefined}>
-                    {capability.name} · {capabilityModeLabel(capability)}
-                  </span>
-                ))}
-              </div>
-
-              <div className="row-between">
-                <div className="muted">
-                  {state === 'maintenance' || state === 'retired'
-                    ? `${state === 'maintenance' ? 'In maintenance' : 'Retired'}${availability?.reason ? `: ${availability.reason}` : ''}`
-                    : availability?.reserved_by
-                      ? `${isMine ? 'You have it' : `Reserved by ${availability.reserved_by}`} until ${prettyTime(availability.reserved_until)} (${relativeTime(availability.reserved_until)})`
-                      : availability?.next_reservation_at
-                        ? `Free now · next booking ${prettyTime(availability.next_reservation_at)} by ${availability.next_reserved_by}`
-                        : 'Free'}
-                </div>
-                {auth.canOperate && (
-                  <div className="toolbar">
-                    {state === 'available' && (
-                      <button className="button" disabled={busy} onClick={() => setDialog({ kind: 'reserve', target })}>
-                        Reserve
-                      </button>
-                    )}
-                    {state === 'reserved' && !isMine && (
-                      <button className="button ghost" disabled={busy} onClick={() => setDialog({ kind: 'waitlist', target })}>
-                        Join waitlist
-                      </button>
-                    )}
-                    {isMine && (
-                      <>
-                        <button className="button" onClick={() => navigate('/my')}>Open</button>
-                        <button className="button secondary" disabled={busy} onClick={() => void release(target)}>
-                          Release
-                        </button>
-                      </>
-                    )}
-                  </div>
+                {(target.teams || []).length > 0 && (
+                  <>
+                    <dt>Reserved for</dt>
+                    <dd>{(target.teams || []).join(', ')}</dd>
+                  </>
                 )}
-              </div>
+              </dl>
+
+              {(target.tags || []).length > 0 && (
+                <div className="chip-row">
+                  {(target.tags || []).map((item) => (
+                    <button key={item} type="button" className={`chip tag ${tag === item ? 'active' : ''}`} onClick={() => setTag(item)}>
+                      #{item}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {(target.capabilities || []).some((capability) => capability.enabled) && (
+                <div className="chip-row">
+                  {(target.capabilities || []).filter((capability) => capability.enabled).map((capability) => (
+                    <span key={capability.id} className={`inline-note ${capability.mode === 'simulated' ? 'warn' : ''}`}
+                      title={capability.mode === 'simulated' ? 'Simulated: no real hardware behind this capability' : undefined}>
+                      {capability.name} · {capabilityModeLabel(capability)}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="tile-status muted">{status}</div>
+
+              {auth.canOperate && (
+                <footer className="tile-actions">
+                  {state === 'available' && (
+                    <button className="button" disabled={busy} onClick={() => setDialog({ kind: 'reserve', target })}>
+                      Reserve
+                    </button>
+                  )}
+                  {state === 'reserved' && !isMine && (
+                    <button className="button ghost" disabled={busy} onClick={() => setDialog({ kind: 'waitlist', target })}>
+                      Join waitlist
+                    </button>
+                  )}
+                  {isMine && (
+                    <>
+                      <button className="button" onClick={() => navigate('/my')}>Open</button>
+                      <button className="button secondary" disabled={busy} onClick={() => void release(target)}>
+                        Release
+                      </button>
+                    </>
+                  )}
+                </footer>
+              )}
             </article>
           )
         })}

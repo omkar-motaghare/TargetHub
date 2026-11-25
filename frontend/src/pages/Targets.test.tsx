@@ -1,5 +1,5 @@
 import React from 'react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -38,6 +38,21 @@ describe('Targets page', () => {
     })
   })
   afterEach(cleanup)
+
+  it('shows every board as a tile with its details, teams and a Reserve button', async () => {
+    vi.mocked(api.listTargets).mockResolvedValue([
+      target('FREE-1', {}, { description: 'Bench board', location: 'Rack 2', serial_number: 'SN-42', teams: ['firmware'] }),
+    ])
+    render(<MemoryRouter><Targets /></MemoryRouter>)
+    const tile = within(await screen.findByRole('article', { name: 'target FREE-1' }))
+    expect(tile.getByText('Bench board')).toBeInTheDocument()
+    for (const text of ['ST', 'Nucleo', 'Lab A', 'Rack 2', 'SN-42', 'firmware', '#nucleo']) {
+      expect(tile.getByText(text)).toBeInTheDocument()
+    }
+    expect(tile.getByText('Free')).toBeInTheDocument()
+    fireEvent.click(tile.getByRole('button', { name: 'Reserve' }))
+    expect(await screen.findByRole('dialog', { name: 'Reserve target' })).toBeInTheDocument()
+  })
 
   it('shows who holds each board, maintenance reasons and simulated capabilities', async () => {
     render(<MemoryRouter><Targets /></MemoryRouter>)
