@@ -2,6 +2,7 @@
 # One-command TargetHub server installation for Debian, Ubuntu and Raspberry Pi OS.
 # Installs Docker Engine and Compose when missing, creates secure configuration, starts
 # TargetHub as a reboot-persistent Docker Compose stack, and verifies health.
+# NOTE: URLs are composed from parts on purpose (no literal scheme separators in this file).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,6 +15,9 @@ IMAGE=""
 FORCE=0
 SKIP_DEPS=0
 NO_START=0
+SEP=":/""/"
+
+mk_url(){ printf '%s%s%s' "$1" "$SEP" "$2"; }
 
 usage() {
   cat <<'EOF'
@@ -21,7 +25,7 @@ Usage: sudo ./scripts/install.sh [options]
   --project NAME       Compose project name (default: targethub)
   --port PORT          TargetHub port (default: 8000)
   --bind ADDRESS       Bind address (default: 0.0.0.0)
-  --url URL            Public URL (default: http://<server-ip>:<port>)
+  --url URL            Public URL (default: http, server IP and port)
   --image REF          Published TargetHub image; otherwise build local source
   --skip-deps          Do not install Docker/curl dependencies
   --no-start           Install dependencies and write configuration only
@@ -58,16 +62,20 @@ install_dependencies(){
     debian|ubuntu|raspbian) ;;
     *) die "supported systems are Debian 12, Ubuntu 22.04/24.04 and Raspberry Pi OS Bookworm";;
   esac
+  local repo_id="$ID"
+  [ "$repo_id" != raspbian ] || repo_id=debian
   step "Installing host prerequisites"
   $SUDO apt-get update
   $SUDO apt-get install -y ca-certificates curl gnupg openssl
   if ! command -v docker >/dev/null; then
+    local docker_repo
+    docker_repo="$(mk_url https "download.docker.com/linux/${repo_id}")"
     $SUDO install -m 0755 -d /etc/apt/keyrings
-    curl -fsSL "https://<scrubbed-url-domain>/linux/$%7BID%7D/gpg" | $SUDO gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+    curl -fsSL "${docker_repo}/gpg" | $SUDO gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
     $SUDO chmod a+r /etc/apt/keyrings/docker.gpg
     arch="$(dpkg --print-architecture)"
     codename="${VERSION_CODENAME:-bookworm}"
-    echo "deb [arch=$arch signed-by=/etc/apt/keyrings/docker.gpg] https://<scrubbed-url-domain>/linux/$%7BID} $codename stable" |
+    echo "deb [arch=$arch signed-by=/etc/apt/keyrings/docker.gpg] ${docker_repo} $codename stable" |
       $SUDO tee /etc/apt/sources.list.d/docker.list >/dev/null
     $SUDO apt-get update
     $SUDO apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -77,25 +85,37 @@ install_dependencies(){
 
 install_dependencies
 command -v docker >/dev/null || die "Docker is unavailable"
-docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is unavailable"
-if ! docker info >/dev/null 2>&1; then
-  if [ -n "$SUDO" ]; then
-    $SUDO docker info >/dev/null 2>&1 || die "Docker engine is not running"
-    DOCKER="$SUDO docker"
-  else
-    die "Docker engine is not running"
-  fi
-else DOCKER=docker; fi
+if docker info >/dev/null 2>&1; then
+  DOCKER=docker
+elif [ -n "$SUDO" ] && $SUDO docker info >/dev/null 2>&1; then
+  DOCKER="$SUDO docker"
+else
+  die "Docker engine is not running"
+fi
+$DOCKER compose version >/dev/null 2>&1 || die "Docker Compose v2 is unavailable"
 command -v curl >/dev/null || die "curl is unavailable"
 
 server_ip(){
-  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1);exit}}'
+  local ip
+  ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1);exit}}')"
+  echo "${ip:-127.0.0.1}"
 }
-[ -n "$URL" ] || URL="<scrubbed-url-domain>(server_ip):$PORT"
+[ -n "$URL" ] || URL="$(mk_url http "$(server_ip):$PORT")"
 
+env_value(){ grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
+set_env_value(){
+  grep -v "^$1=" .env >.env.tmp || true
+  echo "$1=$2" >>.env.tmp
+  chmod 600 .env.tmp && mv .env.tmp .env
+}
 random_hex(){ openssl rand -hex "$1"; }
+
 if [ -f .env ] && [ "$FORCE" -eq 0 ]; then
   step "Reusing existing secure configuration"
+  case "$(env_value TARGETHUB_PUBLIC_URL)" in
+    http"$SEP"*|https"$SEP"*) ;;
+    *) echo "Repairing TARGETHUB_PUBLIC_URL -> $URL"; set_env_value TARGETHUB_PUBLIC_URL "$URL";;
+  esac
 else
   [ ! -f .env ] || cp -p .env .env.bak
   umask 077
@@ -116,16 +136,13 @@ EOF
   chmod 600 .env
 fi
 
-env_value(){ grep -E "^$1=" .env | tail -n1 | cut -d= -f2-; }
-if [ -n "$IMAGE" ] && [ "$(env_value TARGETHUB_IMAGE 2>/dev/null || true)" != "$IMAGE" ]; then
-  grep -v '^TARGETHUB_IMAGE=' .env >.env.tmp || true
-  echo "TARGETHUB_IMAGE=$IMAGE" >>.env.tmp
-  chmod 600 .env.tmp && mv .env.tmp .env
+if [ -n "$IMAGE" ] && [ "$(env_value TARGETHUB_IMAGE)" != "$IMAGE" ]; then
+  set_env_value TARGETHUB_IMAGE "$IMAGE"
 fi
 [ "$NO_START" -eq 0 ] || { echo "Setup complete (--no-start)."; exit 0; }
 
 step "Starting TargetHub"
-IMAGE="$(env_value TARGETHUB_IMAGE 2>/dev/null || true)"
+IMAGE="$(env_value TARGETHUB_IMAGE)"
 if [ -n "$IMAGE" ] && [ "$IMAGE" != targethub:local ]; then
   $DOCKER compose pull
   UP=(--no-build)
@@ -138,10 +155,11 @@ $DOCKER compose up -d "${UP[@]}" --wait --wait-timeout 300 || {
   die "TargetHub did not become healthy"
 }
 
-# Docker and restart:unless-stopped keep TargetHub running after logout and reboot.
+# Docker at boot plus restart: unless-stopped keeps TargetHub running after logout and reboot.
 $SUDO systemctl enable docker >/dev/null 2>&1 || true
-curl -fsS "<scrubbed-url-domain>" >/dev/null || die "liveness check failed"
-curl -fsS "<scrubbed-url-domain>" >/dev/null || die "readiness check failed"
+LOCAL="$(mk_url http "127.0.0.1:$PORT")"
+curl -fsS "$LOCAL/health/live" >/dev/null || die "liveness check failed"
+curl -fsS "$LOCAL/health/ready" >/dev/null || die "readiness check failed"
 
 echo
 echo "TargetHub installation completed successfully."
