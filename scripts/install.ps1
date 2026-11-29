@@ -21,125 +21,281 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-function Fail([string]$Message) { Write-Error "install.ps1: $Message" -ErrorAction Continue; exit 1 }
+function Fail([string]$Message) {
+    Write-Error "install.ps1: $Message" -ErrorAction Continue
+    exit 1
+}
+
 function Test-IsAdministrator {
-    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
+
 function Restart-Elevated {
     if (Test-IsAdministrator) { return }
     if ($NoAutoElevate) { Fail 'Administrator privileges are required.' }
+
     Write-Host 'Requesting administrator privileges through Windows UAC...'
-    $arguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$PSCommandPath`")
+    $argumentText = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
+
     foreach ($entry in $PSBoundParameters.GetEnumerator()) {
         if ($entry.Key -eq 'NoAutoElevate') { continue }
         if ($entry.Value -is [Management.Automation.SwitchParameter]) {
-            if ($entry.Value.IsPresent) { $arguments += "-$($entry.Key)" }
-        } else { $arguments += "-$($entry.Key)"; $arguments += "`"$($entry.Value)`"" }
+            if ($entry.Value.IsPresent) {
+                $argumentText += ' -{0}' -f $entry.Key
+            }
+        } else {
+            $safeValue = $entry.Value.ToString().Replace('"', '`"')
+            $argumentText += ' -{0} "{1}"' -f $entry.Key, $safeValue
+        }
     }
-    try { $process = Start-Process powershell.exe -Verb RunAs -ArgumentList $arguments -Wait -PassThru; exit $process.ExitCode }
-    catch { Fail 'Elevation was cancelled or failed.' }
+
+    try {
+        $process = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argumentText -Wait -PassThru
+        exit $process.ExitCode
+    } catch {
+        Fail 'Elevation was cancelled or failed.'
+    }
 }
+
 function Update-ProcessPath {
-    $env:Path = @([Environment]::GetEnvironmentVariable('Path','Machine'),[Environment]::GetEnvironmentVariable('Path','User')) -join [IO.Path]::PathSeparator
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = @($machinePath, $userPath) -join [IO.Path]::PathSeparator
     $dockerBin = Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin'
-    if ((Test-Path $dockerBin) -and $env:Path -notlike "*$dockerBin*") { $env:Path = "$dockerBin$([IO.Path]::PathSeparator)$env:Path" }
+    if ((Test-Path $dockerBin) -and $env:Path -notlike "*$dockerBin*") {
+        $env:Path = "$dockerBin$([IO.Path]::PathSeparator)$env:Path"
+    }
 }
+
 function Invoke-NativeQuietly([scriptblock]$Command) {
-    $old = $ErrorActionPreference
-    try { $ErrorActionPreference = 'Continue'; & $Command *> $null; return $LASTEXITCODE }
-    finally { $ErrorActionPreference = $old }
+    $oldPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $Command *> $null
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $oldPreference
+    }
 }
-function Test-DockerCli { return [bool](Get-Command docker -ErrorAction SilentlyContinue) }
-function Test-DockerEngine { if (-not (Test-DockerCli)) { return $false }; return (Invoke-NativeQuietly { docker info }) -eq 0 }
+
+function Test-DockerCli {
+    return [bool](Get-Command docker -ErrorAction SilentlyContinue)
+}
+
+function Test-DockerEngine {
+    if (-not (Test-DockerCli)) { return $false }
+    return (Invoke-NativeQuietly { docker info }) -eq 0
+}
+
 function Start-DockerDesktop {
     $path = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
     if (-not (Test-Path $path)) { return $false }
-    if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) { Write-Host 'Starting Docker Desktop...'; Start-Process $path | Out-Null }
+    if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) {
+        Write-Host 'Starting Docker Desktop...'
+        Start-Process -FilePath $path | Out-Null
+    }
     return $true
 }
-function Wait-DockerEngine([int]$Seconds=300) {
-    $until=(Get-Date).AddSeconds($Seconds); Write-Host "Waiting for Docker (up to $Seconds seconds)..."
-    do { Update-ProcessPath; if (Test-DockerEngine) { return $true }; Start-Sleep 5 } while ((Get-Date)-lt $until)
+
+function Wait-DockerEngine([int]$Seconds = 300) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    Write-Host "Waiting for Docker (up to $Seconds seconds)..."
+    do {
+        Update-ProcessPath
+        if (Test-DockerEngine) { return $true }
+        Start-Sleep -Seconds 5
+    } while ((Get-Date) -lt $deadline)
     return $false
 }
+
 function Install-DockerDesktop {
-    if ($SkipDependencyInstall) { Fail 'Docker Desktop is missing and -SkipDependencyInstall was specified.' }
+    if ($SkipDependencyInstall) {
+        Fail 'Docker Desktop is missing and -SkipDependencyInstall was specified.'
+    }
+
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host 'Installing Docker Desktop...'
         & winget install --id Docker.DockerDesktop --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-        if ($LASTEXITCODE -ne 0) { Fail "winget failed with exit code $LASTEXITCODE." }
+        if ($LASTEXITCODE -ne 0) {
+            Fail "winget failed with exit code $LASTEXITCODE."
+        }
     } else {
-        $arch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') {'arm64'} else {'amd64'}
+        $architecture = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'amd64' }
         $installer = Join-Path $env:TEMP 'DockerDesktopInstaller.exe'
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri "https://<scrubbed-url-domain>/win/main/$arch/Docker%20Desktop%20Installer.exe" -OutFile $installer
-            $p=Start-Process $installer -ArgumentList 'install','--quiet','--accept-license','--backend=wsl-2' -Wait -PassThru
-            if($p.ExitCode-ne 0){Fail "Docker Desktop installer failed with exit code $($p.ExitCode)."}
-        } finally { Remove-Item $installer -Force -ErrorAction SilentlyContinue }
+            Invoke-WebRequest -UseBasicParsing -Uri "https://<scrubbed-url-domain>/win/main/$architecture/Docker%20Desktop%20Installer.exe" -OutFile $installer
+            $process = Start-Process -FilePath $installer -ArgumentList 'install','--quiet','--accept-license','--backend=wsl-2' -Wait -PassThru
+            if ($process.ExitCode -ne 0) {
+                Fail "Docker Desktop installer failed with exit code $($process.ExitCode)."
+            }
+        } finally {
+            Remove-Item $installer -Force -ErrorAction SilentlyContinue
+        }
     }
+
     Update-ProcessPath
-    if (-not (Test-DockerCli)) { Fail 'Docker was installed, but Windows must be restarted. Restart and run the same command again.' }
+    if (-not (Test-DockerCli)) {
+        Fail 'Docker was installed, but Windows must be restarted. Restart Windows and run the same command again.'
+    }
 }
+
 function Ensure-Docker {
     Update-ProcessPath
-    if (-not (Test-DockerCli)) { Install-DockerDesktop } else { Write-Host 'Docker CLI found.' }
-    if ((Invoke-NativeQuietly { docker compose version }) -ne 0) { Fail 'Docker Compose v2 is unavailable.' }
+    if (-not (Test-DockerCli)) {
+        Install-DockerDesktop
+    } else {
+        Write-Host 'Docker CLI found.'
+    }
+
+    if ((Invoke-NativeQuietly { docker compose version }) -ne 0) {
+        Fail 'Docker Compose v2 is unavailable.'
+    }
     Write-Host 'Docker Compose v2 verified.'
+
     if (-not (Test-DockerEngine)) {
-        if (-not (Start-DockerDesktop)) { Fail 'Docker Desktop could not be located.' }
-        if (-not (Wait-DockerEngine)) { Fail 'Docker did not become ready. Complete any WSL 2, license, or restart prompt and run this command again.' }
+        if (-not (Start-DockerDesktop)) {
+            Fail 'Docker Desktop could not be located.'
+        }
+        if (-not (Wait-DockerEngine)) {
+            Fail 'Docker did not become ready. Complete any WSL 2, license, or restart prompt and run this command again.'
+        }
     }
     Write-Host 'Docker engine verified.'
 }
-function Convert-ShellScriptsToLf([string]$Root) {
-    $utf8=[Text.UTF8Encoding]::new($false)
-    Get-ChildItem $Root -Recurse -File -Filter '*.sh' | Where-Object {$_.FullName-notmatch'[\\/](\.git|node_modules|\.venv)[\\/]'} | ForEach-Object {
-        $text=[IO.File]::ReadAllText($_.FullName); $normalized=$text.Replace("`r`n","`n").Replace("`r","`n")
-        if($normalized-cne$text){[IO.File]::WriteAllText($_.FullName,$normalized,$utf8)}
-    }
+
+function Convert-ShellScriptsToLf([string]$RepositoryRoot) {
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    Get-ChildItem -Path $RepositoryRoot -Recurse -File -Filter '*.sh' |
+        Where-Object { $_.FullName -notmatch '[\\/](\.git|node_modules|\.venv)[\\/]' } |
+        ForEach-Object {
+            $text = [IO.File]::ReadAllText($_.FullName)
+            $normalized = $text.Replace("`r`n", "`n").Replace("`r", "`n")
+            if ($normalized -cne $text) {
+                [IO.File]::WriteAllText($_.FullName, $normalized, $utf8)
+            }
+        }
 }
+
 function Get-ServerIPv4 {
-    $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
+    $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+        Sort-Object RouteMetric |
+        Select-Object -First 1
     if ($route) {
-        $ip = Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -notlike '169.254.*'} | Select-Object -First 1
-        if ($ip) { return $ip.IPAddress }
+        $address = Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $route.InterfaceIndex -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -notlike '169.254.*' } |
+            Select-Object -First 1
+        if ($address) { return $address.IPAddress }
     }
     return '127.0.0.1'
 }
-function New-RandomHex([int]$Bytes){$b=[byte[]]::new($Bytes);$r=[Security.Cryptography.RandomNumberGenerator]::Create();try{$r.GetBytes($b)}finally{$r.Dispose()};return -join($b|ForEach-Object{$_.ToString('x2')})}
-function Write-EnvFile([string[]]$Lines){[IO.File]::WriteAllText($script:EnvFile,(($Lines-join"`n")+"`n"),[Text.UTF8Encoding]::new($false));& icacls $script:EnvFile /inheritance:r /grant:r "$($env:USERNAME):(F)" '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' *> $null}
-function Get-EnvValue([string]$Name){if(-not(Test-Path $script:EnvFile)){return''};$line=Get-Content $script:EnvFile|Where-Object{$_-match"^$([regex]::Escape($Name))="}|Select-Object -Last 1;if($line){return $line.Substring($Name.Length+1).Trim()};return''}
+
+function New-RandomHex([int]$Bytes) {
+    $buffer = [byte[]]::new($Bytes)
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $generator.GetBytes($buffer) } finally { $generator.Dispose() }
+    return -join ($buffer | ForEach-Object { $_.ToString('x2') })
+}
+
+function Write-EnvFile([string[]]$Lines) {
+    [IO.File]::WriteAllText($script:EnvFile, (($Lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+    & icacls $script:EnvFile /inheritance:r /grant:r "$($env:USERNAME):(F)" '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' *> $null
+}
+
+function Get-EnvValue([string]$Name) {
+    if (-not (Test-Path $script:EnvFile)) { return '' }
+    $line = Get-Content $script:EnvFile |
+        Where-Object { $_ -match "^$([regex]::Escape($Name))=" } |
+        Select-Object -Last 1
+    if ($line) { return $line.Substring($Name.Length + 1).Trim() }
+    return ''
+}
+
 function Register-TargetHubStartup([string]$RepositoryRoot) {
-    $taskName='TargetHub Server Startup'
-    $command="Set-Location '$RepositoryRoot'; `$docker=Join-Path `$env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'; if(Test-Path `$docker){Start-Process `$docker}; for(`$i=0;`$i-lt60;`$i++){docker info *>`$null;if(`$LASTEXITCODE-eq0){break};Start-Sleep 5}; docker compose up -d"
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
-    $trigger=New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-    $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
+    $taskName = 'TargetHub Server Startup'
+    $command = "Set-Location '$RepositoryRoot'; `$docker = Join-Path `$env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'; if (Test-Path `$docker) { Start-Process `$docker }; for (`$i = 0; `$i -lt 60; `$i++) { docker info *> `$null; if (`$LASTEXITCODE -eq 0) { break }; Start-Sleep -Seconds 5 }; docker compose up -d"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -Force | Out-Null
 }
+
 function Ensure-Firewall([int]$ListenPort) {
-    $name='TargetHub Server'
-    if(-not(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)){
+    $name = 'TargetHub Server'
+    if (-not (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)) {
         New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow -Protocol TCP -LocalPort $ListenPort -Profile Private,Domain | Out-Null
     }
 }
 
 Restart-Elevated
-$Root=Split-Path -Parent $PSScriptRoot;Set-Location $Root;$EnvFile=Join-Path $Root '.env'
-if($Project-notmatch'^[a-z0-9][a-z0-9_-]*$'){Fail 'Invalid -Project.'};if($Port-lt1-or$Port-gt65535){Fail 'Invalid -Port.'}
-Ensure-Docker;Convert-ShellScriptsToLf $Root
-if(-not$Url){$Url="<scrubbed-url-domain>(Get-ServerIPv4):$Port"}
-if((Test-Path $EnvFile)-and-not$Force){Write-Host 'Reusing existing .env.'}else{
-    if(Test-Path $EnvFile){Copy-Item $EnvFile "$EnvFile.bak" -Force}
-    $lines=@("COMPOSE_PROJECT_NAME=$Project","TARGETHUB_BIND=$Bind","TARGETHUB_PORT=$Port","TARGETHUB_PUBLIC_URL=$Url","SECRET_KEY=$(New-RandomHex 32)","POSTGRES_PASSWORD=$(New-RandomHex 24)","ADMIN_BOOTSTRAP_TOKEN=$(New-RandomHex 16)","METRICS_TOKEN=$(New-RandomHex 16)",'LOG_LEVEL=INFO','API_WORKERS=2')
-    if($Image){$lines+="TARGETHUB_IMAGE=$Image"};Write-EnvFile $lines;Write-Host 'Wrote .env with generated secrets.'
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+$EnvFile = Join-Path $Root '.env'
+
+if ($Project -notmatch '^[a-z0-9][a-z0-9_-]*$') { Fail 'Invalid -Project.' }
+if ($Port -lt 1 -or $Port -gt 65535) { Fail 'Invalid -Port.' }
+
+Ensure-Docker
+Convert-ShellScriptsToLf $Root
+if (-not $Url) { $Url = "<scrubbed-url-domain>(Get-ServerIPv4):$Port" }
+
+if ((Test-Path $EnvFile) -and -not $Force) {
+    Write-Host 'Reusing existing .env.'
+} else {
+    if (Test-Path $EnvFile) { Copy-Item $EnvFile "$EnvFile.bak" -Force }
+    $lines = @(
+        "COMPOSE_PROJECT_NAME=$Project",
+        "TARGETHUB_BIND=$Bind",
+        "TARGETHUB_PORT=$Port",
+        "TARGETHUB_PUBLIC_URL=$Url",
+        "SECRET_KEY=$(New-RandomHex 32)",
+        "POSTGRES_PASSWORD=$(New-RandomHex 24)",
+        "ADMIN_BOOTSTRAP_TOKEN=$(New-RandomHex 16)",
+        "METRICS_TOKEN=$(New-RandomHex 16)",
+        'LOG_LEVEL=INFO',
+        'API_WORKERS=2'
+    )
+    if ($Image) { $lines += "TARGETHUB_IMAGE=$Image" }
+    Write-EnvFile $lines
+    Write-Host 'Wrote .env with generated secrets.'
 }
-if($NoStart){Write-Host 'Setup complete (-NoStart).';exit 0}
-$configured=Get-EnvValue 'TARGETHUB_IMAGE';if($configured-and$configured-ne'targethub:local'){docker compose pull;if($LASTEXITCODE){Fail 'Image pull failed.'};$up=@('--no-build')}else{$up=@('--build')}
-Write-Host 'Building and starting TargetHub...';docker compose up -d @up --wait --wait-timeout 300
-if($LASTEXITCODE){docker compose ps;docker compose logs --tail=100;Fail 'TargetHub did not become healthy.'}
-try{Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 "<scrubbed-url-domain>"|Out-Null;Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 "<scrubbed-url-domain>"|Out-Null}catch{Fail "API verification failed: $($_.Exception.Message)"}
-Ensure-Firewall $Port;Register-TargetHubStartup $Root
-Write-Host '';Write-Host 'TargetHub installation completed successfully.' -ForegroundColor Green;Write-Host "Open: $(Get-EnvValue 'TARGETHUB_PUBLIC_URL')/app";Write-Host "First-admin bootstrap token: $(Get-EnvValue 'ADMIN_BOOTSTRAP_TOKEN')";Write-Host 'Automatic startup task registered. Docker containers use restart: unless-stopped.'
+
+if ($NoStart) {
+    Write-Host 'Setup complete (-NoStart).'
+    exit 0
+}
+
+$configuredImage = Get-EnvValue 'TARGETHUB_IMAGE'
+if ($configuredImage -and $configuredImage -ne 'targethub:local') {
+    docker compose pull
+    if ($LASTEXITCODE -ne 0) { Fail 'Image pull failed.' }
+    $upArguments = @('--no-build')
+} else {
+    $upArguments = @('--build')
+}
+
+Write-Host 'Building and starting TargetHub...'
+docker compose up -d @upArguments --wait --wait-timeout 300
+if ($LASTEXITCODE -ne 0) {
+    docker compose ps
+    docker compose logs --tail=100
+    Fail 'TargetHub did not become healthy.'
+}
+
+try {
+    Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 "<scrubbed-url-domain>" | Out-Null
+    Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 "<scrubbed-url-domain>" | Out-Null
+} catch {
+    Fail "API verification failed: $($_.Exception.Message)"
+}
+
+Ensure-Firewall $Port
+Register-TargetHubStartup $Root
+
+Write-Host ''
+Write-Host 'TargetHub installation completed successfully.' -ForegroundColor Green
+Write-Host "Open: $(Get-EnvValue 'TARGETHUB_PUBLIC_URL')/app"
+Write-Host "First-admin bootstrap token: $(Get-EnvValue 'ADMIN_BOOTSTRAP_TOKEN')"
+Write-Host 'Automatic startup task registered. Docker containers use restart: unless-stopped.'
