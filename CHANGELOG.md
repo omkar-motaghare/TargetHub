@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- Production install hardening: loopback-safe default API binding, explicit Caddy HTTPS domain flow on
+  Linux and Windows, and installer tests that use fake Docker/sudo commands rather than host privileges.
+- PostgreSQL backup preflight and transactional restore checks, including a live backup/mutate/restore CI
+  round trip. Release publishing is quality-gated, checks version consistency, and no longer moves `latest`.
 - **Firmware artifacts**: upload a firmware image once (`POST /api/v1/artifacts`, `targethub artifact upload`,
   `targethub deploy --file`) and deploy it by id. Agents download through HMAC-signed, expiring links and verify
   the stored SHA-256. New settings `ARTIFACT_DIR`, `ARTIFACT_MAX_BYTES`, `ARTIFACT_URL_TTL_SECONDS`; the Docker
@@ -28,9 +32,21 @@
   docs/developer-guide/provider-plugins.md. `GET /api/v1/providers/plugins` lists what loaded.
 - Web UI: upload or pick firmware in the deploy panel, **Admin → Health checks** and **Admin → Reports** (with CSV download).
 - README rewrite and `scripts/setup.sh`, a one-command setup for Linux and macOS.
+- Production clients: the Python CLI covers the complete user/operator workflow, and the VS Code extension
+  adds waitlist, session, tunnel, deploy/artifact, transcript, team/report workflows with WebSocket
+  terminals and server-side token revocation.
+- Production Pi/Yocto deployment: persistent install controls for read-only roots, strict preflight,
+  BusyBox-safe group membership, stable SSH/serial resources and hardened reboot persistence.
 
 ### Fixed
 - Console transcripts could come back with chunks out of order when several were stored within the same second; chunks now carry microsecond timestamps.
+- PostgreSQL rejected NUL bytes from real serial streams and could leave the request transaction in a
+  pending-rollback state. Transcripts now keep a visible `\\x00` representation while the live binary
+  response remains unchanged, and database failures are rolled back before the request continues.
+- DD cycle/reset now stops if OFF is not confirmed; redirects are never followed with credentials, and
+  API-key traffic over HTTP requires explicit closed-lab opt-in.
+- TCP tunnels apply backpressure instead of dropping protocol bytes, serialize per-resource opens, and
+  close Agent-side sockets/helpers promptly after client disconnect.
 
 ### Upgrade notes
 - Three migrations run automatically (`artifacts`, health checks, teams). Back up before upgrading. Uploaded artifacts
@@ -91,8 +107,9 @@ boards have been verified with simulators only; see docs/MANUAL_VERIFICATION_CHE
 - Simulators: DD mock server, pty virtual board, demo lab and its verifier.
 - Documentation rewritten: install, user, admin, agents, DD power, upgrade, troubleshooting, security, architecture.
 
-### Clients (preview, verification deferred)
-- Python SDK/CLI and VS Code extension updated for API tokens, waitlist, extend and the long-poll console.
+### Clients
+- Python SDK/CLI and VS Code extension cover the release workflow, personal tokens, waitlist, sessions,
+  WebSocket console/tunnels, deploy/artifacts, transcript search, reports, teams and audit administration.
 
 ## Unreleased (pre-0.2.0)
 
@@ -101,9 +118,13 @@ boards have been verified with simulators only; see docs/MANUAL_VERIFICATION_CHE
 - Agent enrollment tokens are claimed atomically, so concurrent requests cannot both mint a credential.
 
 ### Agent
-- Installer works on BusyBox/Yocto images without `curl`, `useradd`, `getent` or `usermod` (falls back to `wget`/Python and `adduser`/`addgroup`).
+- Installer works on BusyBox/Yocto images without `curl`, `useradd`, `getent` or `usermod` (falls back to
+  `wget`, Python downloads, `adduser` and a validated direct group-membership update).
 - Agent verifies its config is writable before spending a single-use enrollment token.
-- Verified on a Raspberry Pi 5 (Yocto, read-only NFS root): enrollment, discovery, pty serial, fake-GPIO power, restart and offline detection, hardened systemd unit. Real GPIO, a real serial target and a persistent install (needs the Yocto image) remain untested.
+- TargetHub 0.2.0 was installed persistently on a Raspberry Pi 5 (Yocto 5.0.15, read-only NFS root):
+  secure one-time enrollment, FTDI serial, SSH tunnel, 958-byte PostgreSQL transcript, independent port
+  reopen, stable key-only SSH and two successful reboot recoveries. External DD, GPIO relay polarity and
+  ARM64 J-Link tooling remain field-gated.
 
 ## v0.1.0 — 2026-10-22
 
@@ -132,9 +153,8 @@ First tagged release (local tag; not published).
 - Backend pytest suite, live hub + real agent E2E (`scripts/e2e-agent.sh`), Playwright browser smoke (`scripts/e2e-ui.sh`), frontend vitest, SDK/CLI tests, extension compile and vitest. CI workflow covers each.
 
 ### Known limitations
-- No real Raspberry Pi, GPIO, relay or USB hardware has been tested; the gpiod path and deploy flashers are exercised only with fakes. See `docs/agents/raspberry-pi.md`.
-- CI workflow has not been run on GitHub; validation was run locally.
-- Frontend runtime dependency `react-router` has 2 moderate advisories whose fix is a major upgrade (v7); dev-only tooling (vitest/tinypool, esbuild) has advisories too. Not exploitable in the shipped bundle but should be upgraded.
+- Real DD behavior, GPIO relay wiring/polarity and firmware flashing are field-gated until the DD API
+  specification/live service and lab relay/ARM64 J-Link package are supplied.
+- A public-DNS HTTPS/Caddy certificate issuance and a Windows-agent-on-Windows run remain manual gates.
 - Sessions still expose `agent_id`/`resource_id` to the session owner.
-- No Postgres exclusion constraint for reservations; locking relies on application-level row locks.
-- Upgrade migration on a representative pre-existing production database has not been tested.
+- No PostgreSQL exclusion constraint for reservations; locking relies on the tested application-level row lock.

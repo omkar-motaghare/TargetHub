@@ -10,4 +10,4 @@ alembic upgrade heads
 
 echo "Starting Gunicorn..."
 exec gunicorn -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 "app.main:app" \
-    --workers ${API_WORKERS:-2} --log-level ${LOG_LEVEL:-info}
+    --workers ${API_WORKERS:-2} --log-level ${LOG_LEVEL:-info} --no-control-socket

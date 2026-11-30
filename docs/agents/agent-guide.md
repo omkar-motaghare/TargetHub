@@ -56,6 +56,19 @@ Example:
 
 Use stable `/dev/serial/by-id` paths on Linux. For Windows, use COM resources reported by the agent. Deployment commands are local allowlisted argument arrays; `{artifact}` is replaced only after checksum verification. Tunnel destinations and helper commands come only from the agent configuration.
 
+Only a capability of type **SSH / Telnet / GDB tunnel** (`tunnel`) uses `targethub tunnel`.
+The separate `ssh`, `telnet`, `ftp` and `network` types use server-side network provider families.
+
+TCP tunnel streams apply backpressure rather than dropping bytes. One session owns each configured
+resource, and disconnect/release closes both the Agent socket and any helper process promptly.
+
+## DD fallback on an agent
+
+When only an Agent can reach DD, declare a local `power` resource with `backend: "dd"` and reference
+the API key by environment-variable name. Never store the key in JSON. Plain HTTP with an API key
+requires explicit `"allow_insecure_http": true` and must be limited to a trusted lab network. Cycle/reset
+aborts before ON unless OFF has been confirmed.
+
 ## Service management
 
 ```bash
@@ -79,3 +92,11 @@ Get-Content C:\ProgramData\TargetHub\agent\<instance>.log -Tail 100
 - Revoke a credential in the UI when an agent host is retired or compromised.
 
 See [Raspberry Pi](raspberry-pi.md) and [manual verification](../MANUAL_VERIFICATION_CHECKLIST.md).
+
+### Read-only or NFS root
+
+`install.sh` supports `--persistent-root`, `--prefix`, `--install-dir`, `--config-dir` and `--unit-dir`.
+For image builds, stage under the intended root and activate from the image's normal boot integration
+after network and time synchronization. For an image that can be safely remounted during maintenance,
+the normal live installer persists the account, unit and 0600 config into the root filesystem before
+returning it to read-only. Never leave a production image read-write merely for TargetHub operation.

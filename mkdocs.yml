@@ -37,6 +37,7 @@ nav:
       - Agent protocol: agents/agent-operations.md
   - Development:
       - Development guide: developer-guide/local-docker-development.md
+      - Releasing: development/releasing.md
       - Simulators and demo lab: development/simulators.md
       - Roadmap: development/ROADMAP.md
 not_in_nav: |

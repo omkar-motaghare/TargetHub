@@ -258,6 +258,20 @@ def test_power_session_queues_power_operation_for_agent():
         service.execute_for_session(session=session, user_id="user1", operation="read", params={})
 
 
+def test_only_tunnel_capabilities_use_agent_tcp_forwarding():
+    assert AgentOperationService.family_for("tunnel") == "tunnel"
+    assert AgentOperationService.operations_for_family("tunnel") == [
+        "open",
+        "read",
+        "write",
+        "close",
+    ]
+
+    for capability_type in ("network", "ssh", "telnet", "ftp"):
+        assert AgentOperationService.family_for(capability_type) is None
+        assert AgentOperationService.operations_for_family(capability_type) == []
+
+
 def test_deploy_requires_url_and_sha256():
     session = FakeSession(id="s1", capability_type="deploy", agent_id="a1", resource_id="r1")
     resource = FakeResource(id="r1", agent_id="a1", resource_key="deploy:flash", resource_type="deploy")

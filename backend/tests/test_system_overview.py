@@ -27,7 +27,15 @@ def dd():
 
 
 def dd_config(url, env="TH_TEST_DD_KEY"):
-    return {"driver": "dd", "base_url": url, "hub_mac": MAC, "node_id": 1, "endpoint": 1, "api_key_env": env}
+    return {
+        "driver": "dd",
+        "base_url": url,
+        "hub_mac": MAC,
+        "node_id": 1,
+        "endpoint": 1,
+        "api_key_env": env,
+        "allow_insecure_http": True,
+    }
 
 
 def test_overview_counts_and_flags_misconfiguration(tmp_path, monkeypatch, dd):

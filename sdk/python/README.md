@@ -34,11 +34,17 @@ targethub open <reservation-id> serial
 targethub serial <session-id> --send "help" --wait 3
 targethub power <session-id> cycle
 targethub deploy <session-id> https://host/fw.bin <sha256>
+targethub console <session-id>              # WebSocket terminal
+targethub tunnel <session-id> --stdio        # SSH ProxyCommand-friendly relay
+targethub grep "Boot complete" --days 7
+targethub notifications --unread
+targethub health <target> --results
 targethub close <session-id> && targethub release <reservation-id>
 targethub audit --action session.open     # admin
 ```
 
-`TARGETHUB_TOKEN` overrides the stored token; `--ca-bundle` / `TARGETHUB_CA_BUNDLE` trusts a private CA.
+`TARGETHUB_TOKEN` overrides the stored token; `--ca-bundle` / `TARGETHUB_CA_BUNDLE` trusts a private CA
+for both REST and WebSocket connections. Login tracks the created token id so `logout` can revoke it.
 Output is JSON, except `serial`, which prints the received text. Exit status is non-zero on API errors.
 
 ## Tests

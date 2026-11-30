@@ -126,6 +126,8 @@ def build_parser() -> argparse.ArgumentParser:
     artifact_upload.add_argument("--description")
     artifact_list = artifact_sub.add_parser("list", help="list uploaded artifacts")
     artifact_list.add_argument("--mine", action="store_true")
+    artifact_get = artifact_sub.add_parser("get", help="show artifact metadata")
+    artifact_get.add_argument("artifact_id")
     artifact_delete = artifact_sub.add_parser("delete", help="delete an artifact you uploaded")
     artifact_delete.add_argument("artifact_id")
 
@@ -146,7 +148,16 @@ def build_parser() -> argparse.ArgumentParser:
     token_revoke = token_sub.add_parser("revoke")
     token_revoke.add_argument("token_id")
 
-    sub.add_parser("notifications", help="your notifications")
+    notifications = sub.add_parser("notifications", help="your notifications, or mark them read")
+    notifications.add_argument("--unread", action="store_true")
+    notifications.add_argument("--read", action="store_true", help="mark all notifications read")
+    notifications.add_argument("--read-id", help="mark this notification read")
+    health = sub.add_parser("health", help="health-check configuration and results for a target (admin)")
+    health.add_argument("target", help="target name or id")
+    health_action = health.add_mutually_exclusive_group()
+    health_action.add_argument("--run", action="store_true", help="run the configured check now")
+    health_action.add_argument("--results", action="store_true", help="show recent check results")
+    health.add_argument("--limit", type=int, default=20)
     sub.add_parser("agents", help="list agents (admin)")
     enroll = sub.add_parser("enroll", help="create an agent enrollment (admin)")
     enroll.add_argument("agent_name")
@@ -166,11 +177,22 @@ def stored_token() -> str | None:
     return None
 
 
-def save_token(token: str) -> None:
+def save_token(token: str, token_id: str | None = None) -> None:
     TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(descriptor, 0o600)
     with os.fdopen(descriptor, "w") as handle:
         handle.write(token)
+    token_id_file = TOKEN_FILE.with_name("token-id")
+    if token_id:
+        id_descriptor = os.open(
+            token_id_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+        )
+        os.fchmod(id_descriptor, 0o600)
+        with os.fdopen(id_descriptor, "w") as handle:
+            handle.write(token_id)
+    elif token_id_file.exists():
+        token_id_file.unlink()
 
 
 def emit(value: Any) -> None:
@@ -199,7 +221,7 @@ def run_console(client: TargetHubClient, session_id: str) -> int:  # pragma: no 
         return 1
     url = client.serial_ws_url(session_id)
     sys.stderr.write(f"Connecting to {url} (press Ctrl+] to exit)\n")
-    with connect(url, open_timeout=15) as ws:
+    with connect(url, open_timeout=15, **client.websocket_connect_kwargs()) as ws:
         ws.send(json.dumps({"type": "auth", "token": client.token}))
         ready = json.loads(ws.recv(timeout=15))
         if ready.get("type") != "ready":
@@ -225,12 +247,16 @@ def run_console(client: TargetHubClient, session_id: str) -> int:  # pragma: no 
                     sys.stderr.write(f"\r\n[targethub] {message.get('reason')}\r\n")
                     stop.set()
 
-        threading.Thread(target=pump_output, daemon=True).start()
-        for char in _raw_keys(stop):
-            if char == CONSOLE_ESCAPE:
-                break
-            ws.send(json.dumps({"type": "input", "data": char}))
-        stop.set()
+        worker = threading.Thread(target=pump_output, daemon=True)
+        worker.start()
+        try:
+            for char in _raw_keys(stop):
+                if char == CONSOLE_ESCAPE:
+                    break
+                ws.send(json.dumps({"type": "input", "data": char}))
+        finally:
+            stop.set()
+            worker.join(timeout=2)
     return 0
 
 
@@ -238,13 +264,21 @@ def _connect_tunnel(client: TargetHubClient, session_id: str):
     """Open and authenticate a tunnel WebSocket; returns it, or raises RuntimeError."""
     from websockets.sync.client import connect
 
-    ws = connect(client.tunnel_ws_url(session_id), open_timeout=15, max_size=None)
-    ws.send(json.dumps({"type": "auth", "token": client.token}))
-    ready = json.loads(ws.recv(timeout=30))
-    if ready.get("type") != "ready":
+    ws = connect(
+        client.tunnel_ws_url(session_id),
+        open_timeout=15,
+        max_size=None,
+        **client.websocket_connect_kwargs(),
+    )
+    try:
+        ws.send(json.dumps({"type": "auth", "token": client.token}))
+        ready = json.loads(ws.recv(timeout=30))
+        if ready.get("type") != "ready":
+            raise RuntimeError(str(ready.get("reason", ready)))
+        return ws
+    except BaseException:
         ws.close()
-        raise RuntimeError(str(ready.get("reason", ready)))
-    return ws
+        raise
 
 
 def relay(ws: Any, read_local: Callable[[], bytes], write_local: Callable[[bytes], None], log: Callable[[str], None]) -> None:
@@ -473,6 +507,8 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
             emit(client.upload_artifact(args.path, args.description))
         elif args.artifact_command == "list":
             emit(client.list_artifacts(mine=args.mine))
+        elif args.artifact_command == "get":
+            emit(client.get_artifact(args.artifact_id))
         else:
             client.delete_artifact(args.artifact_id)
             emit({"deleted": args.artifact_id})
@@ -485,7 +521,18 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
             client.revoke_api_token(args.token_id)
             emit({"revoked": args.token_id})
     elif command == "notifications":
-        emit(client.notifications())
+        if args.read or args.read_id:
+            emit(client.mark_notifications_read(args.read_id))
+        else:
+            emit(client.notifications(args.unread))
+    elif command == "health":
+        target_id = client.find_target(args.target)["id"]
+        if args.run:
+            emit(client.run_health_check(target_id))
+        elif args.results:
+            emit(client.health_check_results(target_id, args.limit))
+        else:
+            emit(client.get_health_check(target_id))
     elif command == "agents":
         emit(client.list_agents())
     elif command == "enroll":
@@ -511,33 +558,53 @@ def main(
 ) -> int:
     args = build_parser().parse_args(argv)
     verify: bool | str = args.ca_bundle or True
-    client = client_factory(args.url, stored_token(), verify=verify)
+    client: TargetHubClient | None = None
     try:
+        client = client_factory(args.url, stored_token(), verify=verify)
         if args.command == "login":
             password = sys.stdin.readline().rstrip("\n") if args.password_stdin else getpass.getpass()
             client.login(args.username, password)
             # A long-lived personal token, so scripts keep working after the 15-minute access token expires.
             created = client.create_api_token(f"cli@{socket.gethostname()}"[:100], args.expires_days)
-            save_token(created["token"])
+            save_token(created["token"], created.get("id"))
             sys.stdout.write(f"logged in as {args.username}; API token {created['prefix']}… stored in {TOKEN_FILE}\n")
             return 0
         if args.command == "logout":
             token = stored_token()
-            if token and token.startswith("thp_"):
-                prefix = token[:12]
-                for item in client.list_api_tokens():
-                    if item["prefix"] == prefix and not item.get("revoked_at"):
-                        client.revoke_api_token(item["id"])
-            if TOKEN_FILE.exists():
-                TOKEN_FILE.unlink()
-            sys.stdout.write("logged out\n")
+            token_id_file = TOKEN_FILE.with_name("token-id")
+            try:
+                token_id = token_id_file.read_text().strip() if token_id_file.exists() else None
+                if token_id:
+                    client.revoke_api_token(token_id)
+                elif token and token.startswith("thp_"):
+                    prefix = token[:12]
+                    for item in client.list_api_tokens():
+                        if item["prefix"] == prefix and not item.get("revoked_at"):
+                            client.revoke_api_token(item["id"])
+                            break
+            finally:
+                if TOKEN_FILE.exists():
+                    TOKEN_FILE.unlink()
+                if token_id_file.exists():
+                    token_id_file.unlink()
+                sys.stdout.write("logged out (local credentials cleared)\n")
             return 0
         return dispatch(client, args)
     except TargetHubError as error:
         sys.stderr.write(f"error: {error.detail if error.status_code == 2 else error}\n")
         return 1
+    except KeyboardInterrupt:
+        sys.stderr.write("\nCancelled.\n")
+        return 130
+    except (OSError, RuntimeError, TimeoutError) as error:
+        sys.stderr.write(f"error: {error}\n")
+        return 1
+    except Exception as error:  # noqa: BLE001 - command-line tools must not print tracebacks
+        sys.stderr.write(f"error: {error}\n")
+        return 1
     finally:
-        client.close()
+        if client is not None:
+            client.close()
 
 
 if __name__ == "__main__":

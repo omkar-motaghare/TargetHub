@@ -153,3 +153,47 @@ def test_tunnel_relay_copies_bytes_both_ways():
     assert any("dropped 3 bytes" in line for line in logged) and any("bye" in line for line in logged)
     local.close()
     remote.close()
+
+
+def test_logout_revokes_tracked_token_and_clears_both_files(capsys):
+    cli.save_token("thp_secret", "token-record")
+    revoked = []
+
+    def handler(request):
+        revoked.append(request.url.path)
+        return httpx.Response(204)
+
+    assert cli.main(["logout"], factory(handler)) == 0
+    assert revoked == ["/api/v1/auth/api-tokens/token-record"]
+    assert not cli.TOKEN_FILE.exists()
+    assert not cli.TOKEN_FILE.with_name("token-id").exists()
+    assert "local credentials cleared" in capsys.readouterr().out
+
+
+def test_logout_clears_local_token_when_revocation_fails(capsys):
+    cli.save_token("thp_secret", "token-record")
+
+    def handler(_request):
+        return httpx.Response(500, json={"detail": "offline"})
+
+    assert cli.main(["logout"], factory(handler)) == 1
+    assert not cli.TOKEN_FILE.exists()
+    assert not cli.TOKEN_FILE.with_name("token-id").exists()
+    assert "offline" in capsys.readouterr().err
+
+
+def test_notifications_and_health_commands(capsys):
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/targets"):
+            return httpx.Response(200, json=[{"id": "t1", "name": "BOARD"}])
+        if request.url.path.endswith("/results"):
+            return httpx.Response(200, json=[])
+        return httpx.Response(200, json={"updated": 2})
+
+    assert cli.main(["notifications", "--read"], factory(handler)) == 0
+    assert cli.main(["health", "BOARD", "--results", "--limit", "3"], factory(handler)) == 0
+    assert ("POST", "/api/v1/notifications/read", {}) in seen
+    assert ("GET", "/api/v1/targets/t1/health-check/results", {"limit": "3"}) in seen

@@ -218,3 +218,54 @@ def test_search_transcripts_sends_filters():
     client = TargetHubClient("http://hub", token="t", transport=httpx.MockTransport(handler))
     client.search_transcripts("panic", days=7, include_input=True, all_users=True)
     assert seen == [{"q": "panic", "days": "7", "include_input": "true", "all_users": "true"}]
+
+
+def test_websocket_tls_options_follow_private_ca_setting(monkeypatch):
+    seen = {}
+    client = TargetHubClient("https://hub", transport=httpx.MockTransport(lambda request: httpx.Response(200)))
+    assert client.websocket_connect_kwargs() == {}
+
+    context = object()
+    def ssl_context(*, cafile):
+        seen["cafile"] = cafile
+        return context
+
+    monkeypatch.setattr("targethub_sdk.client.ssl.create_default_context", ssl_context)
+    client = TargetHubClient(
+        "https://hub",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200)),
+    )
+    client.verify = "/private/ca.pem"
+    assert client.websocket_connect_kwargs() == {"ssl": context}
+    assert seen == {"cafile": "/private/ca.pem"}
+
+    client = TargetHubClient(
+        "https://hub",
+        verify=False,
+        transport=httpx.MockTransport(lambda request: httpx.Response(200)),
+    )
+    assert client.websocket_connect_kwargs()["ssl"].check_hostname is False
+
+
+def test_artifact_notification_and_health_helpers():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/health-check/results"):
+            return httpx.Response(200, json=[])
+        if request.url.path.endswith("/read"):
+            return httpx.Response(200, json={"updated": 1})
+        return httpx.Response(200, json={"id": "a1"})
+
+    client = TargetHubClient("http://hub", transport=httpx.MockTransport(handler))
+    assert client.get_artifact("a1") == {"id": "a1"}
+    assert client.mark_notifications_read("n1") == {"updated": 1}
+    assert client.health_check_results("t1", 5) == []
+    client.run_health_check("t1")
+    assert seen == [
+        ("GET", "/api/v1/artifacts/a1", {}),
+        ("POST", "/api/v1/notifications/read", {"id": "n1"}),
+        ("GET", "/api/v1/targets/t1/health-check/results", {"limit": "5"}),
+        ("POST", "/api/v1/targets/t1/health-check/run", {}),
+    ]

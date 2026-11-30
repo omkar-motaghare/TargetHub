@@ -75,6 +75,52 @@ def test_disallowed_path_is_refused(runtime):
     assert not result["success"] and "not allowed" in result["message"]
 
 
+def test_disconnected_channel_reports_safe_reconnect_action(runtime):
+    class FailingPort:
+        def read(self, _size, _timeout):
+            raise OSError("device unplugged")
+
+        def close(self):
+            return None
+
+    serial = runtime.SerialRuntime()
+    channel = runtime.SerialChannel("r1", "s1", "/dev/serial/by-id/usb-board", port=FailingPort())
+    serial._channels["r1"] = channel
+    deadline = time.monotonic() + 2
+    while channel.usable and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    result = serial.execute(op("/dev/serial/by-id/usb-board", "s1", "read"))
+    assert not result["success"]
+    assert "reconnect the device and reopen" in result["message"]
+    assert "r1" not in serial._channels
+
+
+def test_open_reconnects_failed_stable_serial_path(runtime, monkeypatch):
+    serial = runtime.SerialRuntime()
+    stale = runtime.SerialChannel("r1", "s1", "/dev/serial/by-id/usb-board")
+    stale._failure = "old device disappeared"
+    serial._channels["r1"] = stale
+    opened = []
+
+    class Port:
+        def read(self, _size, _timeout):
+            return b""
+
+        def close(self):
+            return None
+
+    def open_port(path, baudrate):
+        opened.append((path, baudrate))
+        return Port()
+
+    monkeypatch.setattr(runtime, "open_serial_port", open_port)
+    result = serial.execute(op("/dev/serial/by-id/usb-board", "s1", "open"))
+    assert result["success"]
+    assert opened == [("/dev/serial/by-id/usb-board", 115200)]
+    serial.close_all()
+
+
 def test_background_reader_buffers_output_between_reads(runtime, pty_pair):
     master, path = pty_pair
     serial = runtime.SerialRuntime()

@@ -51,6 +51,42 @@
       {
         "command": "targethub.release",
         "title": "TargetHub: Release Reservation"
+      },
+      {
+        "command": "targethub.waitlist",
+        "title": "TargetHub: Manage Waitlist"
+      },
+      {
+        "command": "targethub.sessions",
+        "title": "TargetHub: Show Sessions"
+      },
+      {
+        "command": "targethub.closeSession",
+        "title": "TargetHub: Close Session"
+      },
+      {
+        "command": "targethub.tunnel",
+        "title": "TargetHub: Open/Stop Tunnel"
+      },
+      {
+        "command": "targethub.deploy",
+        "title": "TargetHub: Deploy Firmware"
+      },
+      {
+        "command": "targethub.artifacts",
+        "title": "TargetHub: Manage Artifacts"
+      },
+      {
+        "command": "targethub.searchTranscripts",
+        "title": "TargetHub: Search Serial Transcripts"
+      },
+      {
+        "command": "targethub.teams",
+        "title": "TargetHub: Show Teams"
+      },
+      {
+        "command": "targethub.report",
+        "title": "TargetHub: Show Usage Report"
       }
     ],
     "configuration": {
@@ -68,11 +104,15 @@
     "compile": "tsc -p .",
     "test": "vitest run",
     "vscode:prepublish": "npm run compile",
-    "package": "npx --yes @vscode/vsce@3 package --no-dependencies --allow-missing-repository -o targethub-vscode.vsix"
+    "package": "npx --yes @vscode/vsce@3 package --allow-missing-repository -o targethub-vscode.vsix"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
+    "@types/ws": "^8.18.1",
     "typescript": "^5.4.5",
     "vitest": "^4.1.12"
   },

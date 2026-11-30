@@ -13,7 +13,7 @@
 | Language | Python 3.12+ | ✅ | Primary backend language |
 | Framework | FastAPI | ✅ | REST API framework |
 | Package Manager | uv | ✅ | Dependency and environment management |
-| ASGI Server | Uvicorn | ✅ | Development server |
+| ASGI Server | Gunicorn + Uvicorn workers | ✅ | Production; Uvicorn for local development |
 | Configuration | Pydantic Settings | ✅ | Environment configuration |
 | Logging | Loguru | ✅ | Structured logging |
 | Validation | Pydantic v2 | ✅ | Data validation |
@@ -27,7 +27,7 @@
 | ORM | SQLAlchemy 2.x | ✅ | Database ORM |
 | Migrations | Alembic | ✅ | Schema migrations |
 | Development DB | SQLite | ✅ | Local development |
-| Production DB | PostgreSQL | Planned | Production deployment |
+| Production DB | PostgreSQL 15+ | ✅ | Default Docker Compose database; SQLite is supported for small installs |
 
 ---
 
@@ -35,11 +35,11 @@
 
 | Category | Technology | Status |
 |----------|------------|--------|
-| Language | TypeScript | Planned |
-| Framework | React | Planned |
-| Build Tool | Vite | Planned |
-| UI Library | Material UI | Planned |
-| State Management | TBD | Planned |
+| Language | TypeScript | ✅ |
+| Framework | React 18 | ✅ |
+| Routing | React Router 7 | ✅ |
+| Build Tool | Vite 7 | ✅ |
+| Terminal | xterm.js | ✅ |
 
 ---
 
@@ -47,8 +47,8 @@
 
 | Category | Technology | Status |
 |----------|------------|--------|
-| IDE | VS Code | Planned |
-| Extension API | VS Code Extension API | Planned |
+| IDE | VS Code | ✅ |
+| Extension API | VS Code Extension API | ✅ |
 
 ---
 
@@ -58,7 +58,8 @@
 |----------|------------|--------|
 | REST | FastAPI | ✅ |
 | OpenAPI | Swagger | ✅ |
-| WebSockets | FastAPI | Planned |
+| WebSockets | FastAPI/Uvicorn + xterm.js | ✅ | Serial and tunnel relay |
+| Python SDK/CLI | httpx + websockets | ✅ |
 
 ---
 
@@ -66,9 +67,9 @@
 
 | Category | Technology | Status |
 |----------|------------|--------|
-| Authentication | JWT | Planned |
-| Password Hashing | Passlib | Planned |
-| OAuth | TBD | Future |
+| Authentication | JWT access + rotating refresh + personal API tokens | ✅ |
+| Password Hashing | PBKDF2-SHA256 | ✅ |
+| OAuth/SSO | OIDC/LDAP | Deferred | Not required for the current release |
 
 ---
 
@@ -107,8 +108,8 @@
 
 | Category | Technology | Status |
 |----------|------------|--------|
-| Containerization | Docker | Planned |
-| CI/CD | GitHub Actions | Planned |
+| Containerization | Docker Compose | ✅ |
+| CI/CD | GitHub Actions | ✅ | Reusable CI plus gated multi-arch release |
 
 ---
 
@@ -116,11 +117,11 @@
 
 | Category | Technology | Status |
 |----------|------------|--------|
-| Serial Access | Plugin | Planned |
-| Power Control | REST Provider | Planned |
-| J-Link Debugging | Plugin | Planned |
-| SSH/Telnet | Proxy Provider | Planned |
-| FTP/SFTP | Deployment Provider | Planned |
+| Serial Access | TargetHub Agent / pyserial + Linux termios | ✅ |
+| Power Control | DD, HTTP PDU, Agent GPIO | ✅ |
+| J-Link Debugging | Session-bound Agent TCP tunnel helper | Implemented; ARM/J-Link field validation pending |
+| SSH/Telnet | Session-bound Agent TCP tunnel | ✅ |
+| Deployment | Checksummed Agent command / J-Link/OpenOCD wrapper | Implemented; real flash field validation pending |
 
 ---
 

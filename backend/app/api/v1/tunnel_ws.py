@@ -22,6 +22,7 @@ import base64
 import contextlib
 import json
 
+import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
@@ -76,12 +77,29 @@ async def tunnel(websocket: WebSocket, session_id: str) -> None:
         metrics.inc("targethub_tunnel_ws_connections_total")
         stop = asyncio.Event()
         db_calls: set[asyncio.Task] = set()
+        close_task: asyncio.Task | None = None
 
         async def guarded(coro):
             task = asyncio.create_task(coro)
             db_calls.add(task)
             task.add_done_callback(db_calls.discard)
             return await asyncio.shield(task)
+
+        async def close_tunnel() -> None:
+            nonlocal close_task
+            if close_task is None:
+                close_task = asyncio.create_task(_queue_close())
+                db_calls.add(close_task)
+                close_task.add_done_callback(db_calls.discard)
+            await asyncio.shield(close_task)
+
+        async def _queue_close() -> None:
+            try:
+                # Queue rather than await Agent completion: a lost client must release
+                # its socket promptly even when the Agent is slow or unavailable.
+                await writer.execute_async(session_id, username, "close", detached=True)
+            except (ConflictResource, ResourceNotFound):
+                pass
 
         async def pump_output() -> None:
             try:
@@ -126,9 +144,11 @@ async def tunnel(websocket: WebSocket, session_id: str) -> None:
                     message = await websocket.receive()
                 except (WebSocketDisconnect, RuntimeError):
                     stop.set()
+                    await close_tunnel()
                     return
                 if message.get("type") == "websocket.disconnect":
                     stop.set()
+                    await close_tunnel()
                     return
                 raw = message.get("bytes")
                 if raw is None:
@@ -153,6 +173,8 @@ async def tunnel(websocket: WebSocket, session_id: str) -> None:
             await asyncio.wait({output_task, input_task}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stop.set()
+            with anyio.CancelScope(shield=True):
+                await close_tunnel()
             await _drain((output_task, input_task), set(db_calls), session_id)
             with contextlib.suppress(BaseException):
                 await websocket.close()

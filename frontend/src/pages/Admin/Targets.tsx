@@ -68,10 +68,20 @@ const CAPABILITY_TYPES: { value: CapabilityType; label: string }[] = [
   { value: 'tunnel', label: 'SSH / Telnet / GDB tunnel' },
   { value: 'jlink', label: 'Debugger (J-Link bridge)' },
   { value: 'network', label: 'Network bridge' },
-  { value: 'ssh', label: 'SSH bridge' },
-  { value: 'telnet', label: 'Telnet bridge' },
+  { value: 'ssh', label: 'SSH (network provider family)' },
+  { value: 'telnet', label: 'Telnet (network provider family)' },
   { value: 'ftp', label: 'FTP bridge' },
 ]
+
+export function capabilityGuidance(type: CapabilityType): string | null {
+  if (type === 'tunnel') {
+    return 'Agent TCP forwarding for SSH, Telnet and GDB. The destination is configured on the Agent.'
+  }
+  if (type === 'ssh' || type === 'telnet') {
+    return 'This is a server-side network provider capability. Use type Tunnel for SSH or Telnet port forwarding.'
+  }
+  return null
+}
 
 const BACKENDS: Record<CapabilityType, Backend[]> = {
   serial: ['agent', 'simulated'],
@@ -240,6 +250,9 @@ function CapabilityEditor({
           {CAPABILITY_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
         </select>
       </Field>
+      {capabilityGuidance(row.capability_type) && (
+        <p className="muted wide">{capabilityGuidance(row.capability_type)}</p>
+      )}
       <Field label="Runs on">
         <select className="select" value={row.backend} onChange={(e) => onChange({ backend: e.target.value as Backend })}>
           {BACKENDS[row.capability_type].map((backend) => <option key={backend} value={backend}>{BACKEND_LABELS[backend]}</option>)}
@@ -289,6 +302,12 @@ function CapabilityEditor({
           </Field>
           <Field label="API key env var (on the server)">
             <input className="input mono" placeholder="TARGETHUB_DD_API_KEY" value={text('api_key_env')} onChange={(e) => setConfig('api_key_env', e.target.value)} />
+          </Field>
+          <Field label="Allow HTTP on trusted lab network">
+            <select className="select" value={row.config.allow_insecure_http ? 'yes' : 'no'} onChange={(e) => setConfig('allow_insecure_http', e.target.value === 'yes')}>
+              <option value="no">No — require HTTPS</option>
+              <option value="yes">Yes — closed lab only</option>
+            </select>
           </Field>
           <Field label="Cycle off-time (s)">
             <input className="input" type="number" min={0.5} step={0.5} value={text('cycle_delay_seconds')} onChange={(e) => setConfig('cycle_delay_seconds', e.target.value)} />

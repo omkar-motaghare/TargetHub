@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Mock of the DD Endpoint Control REST API, for testing TargetHub without hardware.
+"""Mock of the repository-documented DD API, for testing without hardware.
 
-Implements the documented contract:
+Implements the currently documented/mock contract:
   GET|POST /api/endpoints/control                       (query or JSON body)
   GET|POST /api/hubs/<mac>/nodes/<id>/endpoints/<n>/<state>
   GET      /api/hubs/<mac>/nodes/<id>/endpoints/<n>     (last known state)
@@ -22,18 +22,19 @@ Runs on Windows, Linux and macOS with only the Python standard library:
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import threading
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TRUE_VALUES = {"on", "1", "true", "high"}
 
 
 def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class DDState:
@@ -156,10 +157,10 @@ def make_handler(state: DDState):
             query = urllib.parse.parse_qs(parsed.query)
             parts = [urllib.parse.unquote(part) for part in parsed.path.strip("/").split("/")]
 
-            if parts[:1] == ["_mock"]:
-                return self._mock(parts[1:] if len(parts) > 1 else [""], query)
             if not self._authorized(query):
                 return self._send(401, {"status": "error", "message": "API key is required"})
+            if parts[:1] == ["_mock"]:
+                return self._mock(parts[1:] if len(parts) > 1 else [""], query)
 
             try:
                 if parts == ["api", "endpoints", "control"]:
@@ -204,10 +205,10 @@ def make_handler(state: DDState):
                     return self._send(200, {"emergency_active": state.emergency, "endpoints": endpoints, "commands": state.commands[-50:]})
             return self._send(404, {"status": "error", "message": "Unknown mock control"})
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             self._handle()
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             self._handle()
 
         def log_message(self, fmt, *args):  # quieter default logging
@@ -226,14 +227,25 @@ def serve(host: str, port: int, state: DDState, quiet: bool = False) -> Threadin
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Mock DD Endpoint Control API")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5003)
     parser.add_argument("--hub-mac", default="AA:BB:CC:DD:EE:FF")
     parser.add_argument("--nodes", type=int, default=2)
     parser.add_argument("--endpoints", type=int, default=10)
     parser.add_argument("--confirm-delay", type=float, default=0.5, help="seconds until the device 'confirms'")
     parser.add_argument("--api-key", default=None, help="require this API key")
+    parser.add_argument(
+        "--allow-unauthenticated-network",
+        action="store_true",
+        help="allow a non-loopback listener without an API key (unsafe; lab use only)",
+    )
     args = parser.parse_args()
+    try:
+        loopback = ipaddress.ip_address(args.host).is_loopback
+    except ValueError:
+        loopback = args.host.lower() == "localhost"
+    if not loopback and not args.api_key and not args.allow_unauthenticated_network:
+        parser.error("non-loopback --host requires --api-key or explicit --allow-unauthenticated-network")
     state = DDState(args.hub_mac, args.nodes, args.endpoints, args.confirm_delay, args.api_key)
     server = serve(args.host, args.port, state)
     print(f"DD mock listening on http://{args.host}:{args.port} hub_mac={state.hub_mac} "

@@ -54,18 +54,27 @@ PUBLIC_URL="$(env_value TARGETHUB_PUBLIC_URL)"
 PORT="$(env_value TARGETHUB_PORT)"
 LOCAL_URL="http://127.0.0.1:${PORT:-8000}"
 
+api_call() {
+  method="$1"
+  path="$2"
+  body="${3:-}"
+  printf '%s' "$body" | docker compose exec -T api python -c \
+    "import sys, urllib.request; data=sys.stdin.buffer.read() or None; req=urllib.request.Request('http://127.0.0.1:8000'+sys.argv[2], data=data, method=sys.argv[1], headers={'Content-Type':'application/json'}); sys.stdout.write(urllib.request.urlopen(req, timeout=10).read().decode())" \
+    "$method" "$path"
+}
+
 # 3. Confirm the server answers ----------------------------------------------------------------------------
 step "Waiting for the server to answer"
 ready=0
 for _ in $(seq 1 60); do
-  if curl -fsS "$LOCAL_URL/health/ready" >/dev/null 2>&1; then ready=1; break; fi
+  if api_call GET /health/ready >/dev/null 2>&1; then ready=1; break; fi
   sleep 2
 done
 [ "$ready" -eq 1 ] || die "the server did not answer on $LOCAL_URL. Check: docker compose logs --tail=100 api"
 echo "Server is ready."
 
 # 4. First admin account -------------------------------------------------------------------------------------
-SETUP_REQUIRED="$(curl -fsS "$LOCAL_URL/api/v1/auth/setup-status" | python3 -c 'import json,sys;print("yes" if json.load(sys.stdin).get("setup_required") else "no")')"
+SETUP_REQUIRED="$(api_call GET /api/v1/auth/setup-status | python3 -c 'import json,sys;print("yes" if json.load(sys.stdin).get("setup_required") else "no")')"
 ADMIN_CREATED=0
 if [ "$CREATE_ADMIN" -eq 0 ]; then
   echo "Skipping admin creation (--no-admin)."
@@ -90,10 +99,11 @@ else
   fi
   BODY="$(ADMIN_USER="$ADMIN_USER" ADMIN_PASSWORD="$ADMIN_PASSWORD" BOOTSTRAP_TOKEN="$(env_value ADMIN_BOOTSTRAP_TOKEN)" \
     python3 -c 'import json,os;print(json.dumps({"username":os.environ["ADMIN_USER"],"password":os.environ["ADMIN_PASSWORD"],"bootstrap_token":os.environ["BOOTSTRAP_TOKEN"]}))')"
-  RESP="$(mktemp)"
-  HTTP_CODE="$(curl -sS -o "$RESP" -w '%{http_code}' -H 'Content-Type: application/json' \
-    -d "$BODY" "$LOCAL_URL/api/v1/auth/bootstrap" || true)"
-  rm -f "$RESP"
+  if api_call POST /api/v1/auth/bootstrap "$BODY" >/dev/null; then
+    HTTP_CODE=201
+  else
+    HTTP_CODE=500
+  fi
   unset ADMIN_PASSWORD CONFIRM BODY
   case "$HTTP_CODE" in
     201) ADMIN_CREATED=1; echo "Admin account '$ADMIN_USER' created." ;;

@@ -56,3 +56,16 @@ def test_search_rejects_tiny_queries_and_requires_login(tmp_path, monkeypatch):
         admin = bootstrap(client)
         assert client.get("/api/v1/transcripts/search", params={"q": "a"}, headers=auth(admin)).status_code == 422
         assert client.get("/api/v1/transcripts/search", params={"q": "panic"}).status_code == 401
+
+
+def test_transcript_repository_escapes_nul_bytes_without_changing_live_data(tmp_path, monkeypatch):
+    with api_client(tmp_path, monkeypatch) as (client, session_local):
+        admin = bootstrap(client)
+        user = create_user(client, admin, "alice-nul")
+        _target, session = _serial_session(client, admin, user, "BOARD-NUL")
+        with session_local() as db:
+            logs = SerialLogRepository(db)
+            assert logs.append(session["id"], "out", "ready\x00\n")
+            chunk = logs.chunks(session["id"])[0]
+            assert chunk.data == r"ready\x00" + "\n"
+            assert chunk.size == len(chunk.data.encode("utf-8"))

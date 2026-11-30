@@ -117,10 +117,26 @@ def test_gpiod_backend_holds_line_with_gpioset_process(runtime, tmp_path, monkey
     wait_for_lines(1)
     assert power.execute("off", meta)["success"]
     wait_for_lines(2)
-    assert log.read_text().splitlines() == ["--chip gpiochip4 23=0", "--chip gpiochip4 23=1"]
+    assert log.read_text().splitlines() == [
+        "--mode=signal --chip gpiochip4 23=0",
+        "--mode=signal --chip gpiochip4 23=1",
+    ]
     assert power.execute("status", meta)["data"]["state"] == "off"
     for gpio in power._gpiod.values():
         gpio._release(23)
+
+
+def test_gpiod_reports_missing_tools_and_startup_errors(runtime, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    power = runtime.PowerRuntime()
+    missing = power.execute("on", {"backend": "gpiod", "chip": "gpiochip4", "line": 23})
+    assert not missing["success"] and "gpioset is not installed" in missing["message"]
+
+    gpioset = tmp_path / "gpioset"
+    gpioset.write_text("#!/bin/sh\necho 'line busy' >&2\nexit 1\n")
+    gpioset.chmod(0o755)
+    failed = power.execute("on", {"backend": "gpiod", "chip": "gpiochip4", "line": 23})
+    assert not failed["success"] and "line busy" in failed["message"]
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -165,6 +181,18 @@ def test_deploy_refuses_checksum_mismatch_and_plain_http(runtime, tmp_path, arti
 
     refused = deploy.execute("deploy", {"url": url, "sha256": digest}, {"command": ["true"]})
     assert not refused["success"] and "https" in refused["message"]
+
+
+def test_deploy_reports_missing_program_before_download(runtime):
+    deploy = runtime.DeployRuntime()
+    result = deploy.execute(
+        "deploy",
+        {"url": "https://hub.invalid/artifact", "sha256": "0" * 64},
+        {"command": ["missing-jlink-command", "{artifact}"]},
+    )
+    assert not result["success"]
+    assert "missing-jlink-command" in result["message"]
+    assert "not installed or executable" in result["message"]
 
 
 def test_router_uses_local_config_not_hub_supplied_metadata(runtime, tmp_path):

@@ -22,6 +22,8 @@ import json
 import logging
 import os
 import random
+import re
+import shutil
 import signal
 import socket
 import ssl
@@ -595,6 +597,7 @@ class SerialChannel:
         self.dropped = 0
         self._cond = threading.Condition()
         self._closed = threading.Event()
+        self._failure: str | None = None
         self.last_activity = time.monotonic()
         self._reader: threading.Thread | None = None
         if board is not None:
@@ -618,21 +621,34 @@ class SerialChannel:
                 self.dropped += overflow
             self._cond.notify_all()
 
+    @property
+    def usable(self) -> bool:
+        return not self._closed.is_set() and self._failure is None
+
+    @property
+    def failure(self) -> str | None:
+        return self._failure
+
     def _read_loop(self) -> None:
         while not self._closed.is_set():
             try:
                 data = self.port.read(4096, 0.2)
             except (OSError, ValueError) as exc:
                 if not self._closed.is_set():
+                    self._failure = str(exc)
                     log.warning("serial read on %s failed: %s", self.path, exc)
-                    self._append(f"\r\n[targethub] serial read error: {exc}\r\n".encode())
-                    self._closed.wait(1.0)
-                continue
+                    self._append(
+                        f"\r\n[targethub] serial disconnected: {exc}; reconnect then reopen\r\n".encode()
+                    )
+                return
             except Exception as exc:  # pragma: no cover - pyserial specific errors
                 if not self._closed.is_set():
+                    self._failure = str(exc)
                     log.warning("serial read on %s failed: %s", self.path, exc)
-                    self._closed.wait(1.0)
-                continue
+                    self._append(
+                        b"\r\n[targethub] serial disconnected; reconnect then reopen\r\n"
+                    )
+                return
             self._append(data)
 
     def read(self, size: int, wait: float) -> tuple[bytes, int]:
@@ -657,6 +673,8 @@ class SerialChannel:
             data = bytes(self._buffer[:size])
             del self._buffer[: len(data)]
             dropped, self.dropped = self.dropped, 0
+            if data:
+                self._cond.notify_all()
         return data, dropped
 
     def write(self, data: bytes) -> int:
@@ -764,6 +782,16 @@ class SerialRuntime:
             channel = self._channels.get(resource_id)
         if channel is None or channel.session_id != session_id:
             return {"success": False, "message": "Serial connection is not open"}
+        if not channel.usable:
+            with self._lock:
+                if self._channels.get(resource_id) is channel:
+                    self._channels.pop(resource_id)
+            channel.close()
+            reason = channel.failure or "the device was disconnected"
+            return {
+                "success": False,
+                "message": f"Serial connection lost ({reason}); reconnect the device and reopen the session",
+            }
 
         if operation == "write":
             payload = self._as_text(params.get("text", "")).encode("utf-8")
@@ -799,12 +827,15 @@ class SerialRuntime:
     def _open(self, payload: dict, session_id: str, resource_id: str, path: str, mode: dict) -> dict:
         with self._lock:
             existing = self._channels.get(resource_id)
-            if existing is not None and existing.session_id == session_id:
+            if existing is not None and existing.session_id == session_id and existing.usable:
                 return {"success": True, "message": "Serial connection already open", "data": {"path": path, **mode}}
             if existing is not None:
                 # The hub only dispatches for active sessions, so a different
                 # owner means the previous session ended: take the port over.
-                log.info("serial %s: session %s replaces %s", path, session_id, existing.session_id)
+                if existing.usable:
+                    log.info("serial %s: session %s replaces %s", path, session_id, existing.session_id)
+                else:
+                    log.info("serial %s disconnected; reopening for session %s", path, session_id)
                 self._channels.pop(resource_id)
         if existing is not None:
             existing.close()
@@ -840,7 +871,23 @@ class TcpChannel(SerialChannel):
     def __init__(self, resource_id: str, session_id: str, label: str, sock: socket.socket, process=None):
         self.eof = False
         self.process = process
+        self._write_lock = threading.Lock()
         super().__init__(resource_id, session_id, label, port=sock)
+
+    def _append(self, data: bytes) -> None:
+        """Apply TCP backpressure instead of dropping or reordering tunnel bytes."""
+        offset = 0
+        with self._cond:
+            while offset < len(data) and not self._closed.is_set():
+                while len(self._buffer) >= SERIAL_BUFFER_BYTES and not self._closed.is_set():
+                    self._cond.wait()
+                if self._closed.is_set():
+                    return
+                room = SERIAL_BUFFER_BYTES - len(self._buffer)
+                chunk = data[offset : offset + room]
+                self._buffer.extend(chunk)
+                offset += len(chunk)
+                self._cond.notify_all()
 
     def _read_loop(self) -> None:
         while not self._closed.is_set():
@@ -861,21 +908,31 @@ class TcpChannel(SerialChannel):
 
     def write(self, data: bytes) -> int:
         self.last_activity = time.monotonic()
-        if self.eof:
-            raise ConnectionError("the remote side closed the connection")
-        self.port.sendall(data)
+        with self._write_lock:
+            if self.eof:
+                raise ConnectionError("the remote side closed the connection")
+            self.port.sendall(data)
         return len(data)
 
     def close(self) -> None:
         super().close()
         process, self.process = self.process, None
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:  # pragma: no cover - stubborn helper
-                process.kill()
-                process.wait(timeout=5)
+        self._stop_process(process)
+
+    @staticmethod
+    def _stop_process(process) -> None:
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:  # pragma: no cover - stubborn helper
+                    process.kill()
+                    process.wait(timeout=5)
+        except OSError as exc:
+            log.debug("tunnel helper close failed: %s", exc)
 
 
 class TcpRuntime:
@@ -888,7 +945,12 @@ class TcpRuntime:
     def __init__(self, idle_timeout: float = DEFAULT_SERIAL_IDLE_TIMEOUT) -> None:
         self._channels: dict[str, TcpChannel] = {}
         self._lock = threading.Lock()
+        self._lifecycle_locks: dict[str, threading.Lock] = {}
         self.idle_timeout = idle_timeout
+
+    def _lifecycle_lock(self, resource_id: str) -> threading.Lock:
+        with self._lock:
+            return self._lifecycle_locks.setdefault(resource_id, threading.Lock())
 
     def close_all(self) -> None:
         with self._lock:
@@ -900,12 +962,21 @@ class TcpRuntime:
     def reap_idle(self) -> int:
         cutoff = time.monotonic() - self.idle_timeout
         with self._lock:
-            stale = [key for key, channel in self._channels.items() if channel.last_activity < cutoff]
-            channels = [self._channels.pop(key) for key in stale]
-        for channel in channels:
-            log.info("closing idle tunnel %s (session %s)", channel.path, channel.session_id)
-            channel.close()
-        return len(channels)
+            resource_ids = [
+                key for key, channel in self._channels.items() if channel.last_activity < cutoff
+            ]
+        closed = 0
+        for resource_id in resource_ids:
+            with self._lifecycle_lock(resource_id):
+                with self._lock:
+                    channel = self._channels.get(resource_id)
+                    if channel is None or channel.last_activity >= cutoff:
+                        continue
+                    self._channels.pop(resource_id)
+                log.info("closing idle tunnel %s (session %s)", channel.path, channel.session_id)
+                channel.close()
+                closed += 1
+        return closed
 
     @staticmethod
     def _destination(metadata: dict) -> tuple[str, int] | None:
@@ -934,13 +1005,18 @@ class TcpRuntime:
             return self._open(session_id, resource_id, label, destination, metadata)
 
         if operation == "close":
-            with self._lock:
-                channel = self._channels.get(resource_id)
-                if channel is None or channel.session_id != session_id:
-                    return {"success": True, "message": "Tunnel already closed", "data": {"endpoint": label}}
-                self._channels.pop(resource_id)
-            channel.close()
-            return {"success": True, "message": "Tunnel closed", "data": {"endpoint": label}}
+            with self._lifecycle_lock(resource_id):
+                with self._lock:
+                    channel = self._channels.get(resource_id)
+                    if channel is None or channel.session_id != session_id:
+                        return {
+                            "success": True,
+                            "message": "Tunnel already closed",
+                            "data": {"endpoint": label},
+                        }
+                    self._channels.pop(resource_id)
+                channel.close()
+                return {"success": True, "message": "Tunnel closed", "data": {"endpoint": label}}
 
         with self._lock:
             channel = self._channels.get(resource_id)
@@ -979,60 +1055,78 @@ class TcpRuntime:
         return {"success": False, "message": f"Unsupported tunnel operation '{operation}'"}
 
     def _open(self, session_id: str, resource_id: str, label: str, destination, metadata: dict) -> dict:
-        with self._lock:
-            existing = self._channels.get(resource_id)
-            if existing is not None and existing.session_id == session_id and not existing.eof:
-                return {"success": True, "message": "Tunnel already open", "data": {"endpoint": label}}
+        with self._lifecycle_lock(resource_id):
+            with self._lock:
+                existing = self._channels.get(resource_id)
+                if existing is not None and existing.session_id == session_id and not existing.eof:
+                    return {
+                        "success": True,
+                        "message": "Tunnel already open",
+                        "data": {"endpoint": label},
+                    }
+                if existing is not None:
+                    # Dispatch only happens for active sessions, so another owner (or a dead
+                    # connection) means the previous session is over: take the tunnel over.
+                    self._channels.pop(resource_id)
             if existing is not None:
-                # Dispatch only happens for active sessions, so another owner (or a dead
-                # connection) means the previous session is over: take the tunnel over.
-                self._channels.pop(resource_id)
-        if existing is not None:
-            existing.close()
+                existing.close()
 
-        process = None
-        command = metadata.get("command")
-        if command:
-            if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
-                return {"success": False, "message": "Tunnel 'command' must be a list of strings"}
+            process = None
+            command = metadata.get("command")
+            if command:
+                if not isinstance(command, list) or not all(
+                    isinstance(part, str) for part in command
+                ):
+                    return {"success": False, "message": "Tunnel 'command' must be a list of strings"}
+                try:
+                    process = subprocess.Popen(  # noqa: S603 - operator-configured command, no shell
+                        command,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                except OSError as exc:
+                    return {
+                        "success": False,
+                        "message": f"Could not start the helper command: {exc}",
+                    }
             try:
-                process = subprocess.Popen(  # noqa: S603 - operator-configured command, no shell
-                    command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                )
-            except OSError as exc:
-                return {"success": False, "message": f"Could not start the helper command: {exc}"}
-        try:
-            start_timeout = float(metadata.get("start_timeout", DEFAULT_TUNNEL_START_TIMEOUT))
-        except (TypeError, ValueError):
-            start_timeout = DEFAULT_TUNNEL_START_TIMEOUT
-        start_timeout = max(1.0, min(start_timeout, 60.0)) if process is not None else 5.0
+                start_timeout = float(metadata.get("start_timeout", DEFAULT_TUNNEL_START_TIMEOUT))
+            except (TypeError, ValueError):
+                start_timeout = DEFAULT_TUNNEL_START_TIMEOUT
+            start_timeout = max(1.0, min(start_timeout, 60.0)) if process is not None else 5.0
 
-        sock = None
-        deadline = time.monotonic() + start_timeout
-        error: Exception | None = None
-        while sock is None:
+            sock = None
+            deadline = time.monotonic() + start_timeout
+            error: Exception | None = None
+            while sock is None:
+                try:
+                    sock = socket.create_connection(destination, timeout=min(5.0, start_timeout))
+                except OSError as exc:
+                    error = exc
+                    if process is not None and process.poll() is not None:
+                        error = RuntimeError(
+                            f"helper command exited with status {process.returncode}"
+                        )
+                        break
+                    if process is None or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.2)
+            if sock is None:
+                TcpChannel._stop_process(process)
+                return {"success": False, "message": f"Could not connect to {label}: {error}"}
+
             try:
-                sock = socket.create_connection(destination, timeout=min(5.0, start_timeout))
-            except OSError as exc:
-                error = exc
-                if process is not None and process.poll() is not None:
-                    error = RuntimeError(f"helper command exited with status {process.returncode}")
-                    break
-                if process is None or time.monotonic() >= deadline:
-                    break
-                time.sleep(0.2)
-        if sock is None:
-            if process is not None and process.poll() is None:
-                process.terminate()
-                process.wait(timeout=5)
-            return {"success": False, "message": f"Could not connect to {label}: {error}"}
-
-        sock.settimeout(0.5)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        channel = TcpChannel(resource_id, session_id, label, sock, process=process)
-        with self._lock:
-            self._channels[resource_id] = channel
-        return {"success": True, "message": "Tunnel opened", "data": {"endpoint": label}}
+                sock.settimeout(0.5)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                channel = TcpChannel(resource_id, session_id, label, sock, process=process)
+            except BaseException:
+                sock.close()
+                TcpChannel._stop_process(process)
+                raise
+            with self._lock:
+                self._channels[resource_id] = channel
+            return {"success": True, "message": "Tunnel opened", "data": {"endpoint": label}}
 
 
 # --------------------------------------------------------------------------- power
@@ -1071,28 +1165,110 @@ class GpiodCli:
         self._levels: dict[int, int] = {}
 
     def _command(self, line: int, level: int) -> list[str]:
-        if self.version == 1:
-            return ["gpioset", "--mode=signal", self.chip, f"{line}={level}"]
-        return ["gpioset", "--chip", self.chip, f"{line}={level}"]
+        command = ["gpioset", "--mode=signal"]
+        if self.version != 1:
+            command.extend(["--chip", self.chip])
+        else:
+            command.append(self.chip)
+        command.append(f"{line}={level}")
+        return command
 
     def write(self, line: int, level: int) -> None:
         self._release(line)
-        self._procs[line] = subprocess.Popen(
-            self._command(line, level),
+        executable = shutil.which("gpioset")
+        if executable is None:
+            raise OSError("gpioset is not installed or not executable; install libgpiod tools")
+        process = subprocess.Popen(
+            [executable, *self._command(line, level)[1:]],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
         )
+        time.sleep(0.1)
+        if process.poll() is not None:
+            diagnostic = (process.stderr.read() if process.stderr is not None else "").strip()
+            process.wait()
+            if process.stderr is not None:
+                process.stderr.close()
+            detail = " ".join(diagnostic.split())[:500]
+            suffix = f": {detail}" if detail else ""
+            raise OSError(
+                f"gpioset exited before it could hold {self.chip} line {line}{suffix}"
+            )
+        self._procs[line] = process
         self._levels[line] = level
 
     def read(self, line: int) -> int:
+        process = self._procs.get(line)
+        if process is not None and process.poll() is not None:
+            raise OSError(
+                f"gpioset no longer holds {self.chip} line {line}; inspect gpio ownership and pin mapping"
+            )
         return self._levels.get(line, 0)
 
     def _release(self, line: int) -> None:
         proc = self._procs.pop(line, None)
         if proc is not None:
-            proc.terminate()
-            proc.wait(timeout=5)
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            if proc.stderr is not None:
+                proc.stderr.close()
+            self._levels.pop(line, None)
+
+    def close_all(self) -> None:
+        for line in list(self._procs):
+            self._release(line)
+
+
+DD_MAC_PATTERN = re.compile(r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$")
+DD_ENV_NAME_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+
+
+def _dd_number(
+    value,
+    name: str,
+    minimum: float,
+    maximum: float,
+    default: float,
+) -> float:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"DD power '{name}' must be a number")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"DD power '{name}' must be a number") from exc
+    if not minimum <= parsed <= maximum:
+        raise ValueError(f"DD power '{name}' must be between {minimum} and {maximum}")
+    return parsed
+
+
+def _dd_integer(value, name: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"DD power '{name}' must be an integer")
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"DD power '{name}' must be an integer") from exc
+    if parsed < 1:
+        raise ValueError(f"DD power '{name}' must be >= 1")
+    return parsed
+
+
+class DDRedirectError(Exception):
+    """DD attempted to redirect a credentialed control or status request."""
+
+
+class _DDNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise DDRedirectError(f"DD server returned redirect {code}; redirects are disabled")
 
 
 class DDPowerClient:
@@ -1104,19 +1280,83 @@ class DDPowerClient:
     """
 
     def __init__(self, metadata: dict) -> None:
-        self.base_url = str(metadata.get("base_url", "")).rstrip("/")
-        if not self.base_url.startswith(("http://", "https://")):
-            raise ValueError("DD power requires base_url (http:// or https://)")
-        self.hub_mac = str(metadata.get("hub_mac", "")).strip()
-        if not self.hub_mac:
-            raise ValueError("DD power requires hub_mac")
-        self.node_id = int(metadata["node_id"])
-        self.endpoint = int(metadata["endpoint"])
+        if "api_key" in metadata:
+            raise ValueError(
+                "Do not store the DD API key in Agent metadata; use 'api_key_env'"
+            )
+        self.base_url = str(metadata.get("base_url", "")).strip().rstrip("/")
+        parsed = urllib.parse.urlparse(self.base_url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("DD power requires 'base_url' like http://dd-server:5003")
+        self.hub_mac = str(metadata.get("hub_mac", "")).strip().upper()
+        if not DD_MAC_PATTERN.fullmatch(self.hub_mac):
+            raise ValueError("DD power 'hub_mac' must be a MAC address")
+        self.node_id = _dd_integer(metadata["node_id"], "node_id")
+        self.endpoint = _dd_integer(metadata["endpoint"], "endpoint")
         key_env = metadata.get("api_key_env")
-        self.api_key = os.environ.get(str(key_env), "") if key_env else str(metadata.get("api_key", ""))
-        self.timeout = max(1.0, min(float(metadata.get("timeout", 10)), 60.0))
-        self.confirm_timeout = max(0.0, min(float(metadata.get("confirm_timeout", 10)), 120.0))
-        self.cycle_delay = max(0.5, min(float(metadata.get("cycle_delay", 3)), 60.0))
+        self.api_key_env = str(key_env).strip() if key_env else ""
+        if self.api_key_env and not DD_ENV_NAME_PATTERN.fullmatch(self.api_key_env):
+            raise ValueError("DD power 'api_key_env' must be an environment variable name")
+        self.api_key = os.environ.get(self.api_key_env, "") if self.api_key_env else ""
+        if self.api_key_env and not self.api_key:
+            raise ValueError(
+                f"DD API key environment variable '{self.api_key_env}' is not set on the Agent"
+            )
+        allow_insecure_http = metadata.get("allow_insecure_http", False)
+        if not isinstance(allow_insecure_http, bool):
+            raise ValueError("DD power 'allow_insecure_http' must be a boolean")
+        if (
+            parsed.scheme == "http"
+            and self.api_key_env
+            and not allow_insecure_http
+        ):
+            raise ValueError(
+                "DD power requires HTTPS when using an API key; set "
+                "'allow_insecure_http' only on a trusted closed lab network"
+            )
+        self.timeout = _dd_number(
+            metadata.get("timeout_seconds", metadata.get("timeout")),
+            "timeout_seconds",
+            1,
+            60,
+            10,
+        )
+        self.confirm_timeout = _dd_number(
+            metadata.get("confirm_timeout_seconds", metadata.get("confirm_timeout")),
+            "confirm_timeout_seconds",
+            0,
+            120,
+            10,
+        )
+        self.cycle_delay = _dd_number(
+            metadata.get("cycle_delay_seconds", metadata.get("cycle_delay")),
+            "cycle_delay_seconds",
+            0.5,
+            120,
+            3,
+        )
+        self.poll_interval = _dd_number(
+            metadata.get("poll_interval_seconds"),
+            "poll_interval_seconds",
+            0.05,
+            5,
+            0.5,
+        )
+        tls_skip_verify = metadata.get("tls_skip_verify", False)
+        if not isinstance(tls_skip_verify, bool):
+            raise ValueError("DD power 'tls_skip_verify' must be a boolean")
+        self.ssl_context = (
+            ssl._create_unverified_context()  # noqa: S323 - explicit opt-out
+            if tls_skip_verify and self.base_url.startswith("https://")
+            else _ssl_context
+        )
 
     def _call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         headers = {"Accept": "application/json"}
@@ -1127,17 +1367,24 @@ class DDPowerClient:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(self.base_url + path, data=data, headers=headers, method=method)
+        opener = urllib.request.build_opener(
+            _DDNoRedirect(),
+            urllib.request.HTTPSHandler(context=self.ssl_context),
+        )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout, context=_ssl_context) as response:
+            with opener.open(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8")
-                return response.status, (json.loads(raw) if raw else {})
+                payload = json.loads(raw) if raw else {}
+                if not isinstance(payload, dict):
+                    raise ValueError("response body must be a JSON object")
+                return response.status, payload
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace")
             try:
                 payload = json.loads(raw) if raw else {}
             except json.JSONDecodeError:
                 payload = {"message": raw[:200]}
-            return exc.code, payload
+            return exc.code, payload if isinstance(payload, dict) else {}
 
     @staticmethod
     def _error(status: int, payload: dict) -> str:
@@ -1155,21 +1402,38 @@ class DDPowerClient:
         mac = urllib.parse.quote(self.hub_mac, safe="")
         return f"/api/hubs/{mac}/nodes/{self.node_id}/endpoints/{self.endpoint}"
 
+    @staticmethod
+    def _call_error(exc: Exception) -> str:
+        if isinstance(exc, DDRedirectError):
+            return str(exc)
+        if isinstance(exc, (urllib.error.URLError, OSError)):
+            return f"DD server is unreachable: {getattr(exc, 'reason', exc)}"
+        if isinstance(exc, ValueError):
+            return f"DD server returned a malformed response: {exc}"
+        raise exc
+
     def status(self) -> dict:
         try:
             status, payload = self._call("GET", self._status_path())
-        except (urllib.error.URLError, OSError) as exc:
-            return {"success": False, "message": f"DD unreachable: {exc}"}
+            endpoint = payload.get("endpoint")
+            node = payload.get("node")
+            if status == 200:
+                if not isinstance(endpoint, dict) or not isinstance(node, dict):
+                    raise ValueError("status response must contain 'endpoint' and 'node' objects")
+                state = str(endpoint.get("current_state", "")).strip().lower()
+                if state not in {"on", "off"}:
+                    raise ValueError("status response has an invalid 'endpoint.current_state'")
+                if not isinstance(node.get("is_connected"), bool):
+                    raise ValueError("status response has an invalid 'node.is_connected'")
+        except Exception as exc:  # noqa: BLE001 - mapped to a user-facing result
+            return {"success": False, "message": self._call_error(exc)}
         if status != 200:
             return {"success": False, "message": self._error(status, payload)}
-        endpoint = payload.get("endpoint") or {}
-        node = payload.get("node") or {}
-        state = str(endpoint.get("current_state", "unknown")).lower()
         return {
             "success": True,
             "message": "Power status",
             "data": {
-                "state": state if state in {"on", "off"} else "unknown",
+                "state": state,
                 "updated_at": endpoint.get("updated_at"),
                 "endpoint_name": endpoint.get("endpoint_name"),
                 "node_connected": node.get("is_connected"),
@@ -1182,21 +1446,47 @@ class DDPowerClient:
         body = {"hub_mac": self.hub_mac, "node_id": self.node_id, "endpoint": self.endpoint, "state": wanted}
         try:
             status, payload = self._call("POST", "/api/endpoints/control", body)
-        except (urllib.error.URLError, OSError) as exc:
-            return {"success": False, "message": f"DD unreachable: {exc}"}
+        except Exception as exc:  # noqa: BLE001 - mapped to a user-facing result
+            return {"success": False, "message": self._call_error(exc)}
         if status not in (200, 202):
             return {"success": False, "message": self._error(status, payload)}
+        if payload.get("emergency_active"):
+            return {
+                "success": False,
+                "message": "DD hub is under emergency lock; control is blocked",
+            }
         deadline = time.monotonic() + self.confirm_timeout
         last = None
+        confirmation_error = ""
         while True:
             current = self.status()
             if current.get("success"):
                 last = current["data"]
-                if last["state"] == wanted.lower():
+                if (
+                    last["state"] == wanted.lower()
+                    and last.get("node_connected") is True
+                ):
                     return {"success": True, "message": f"Power {wanted.lower()} confirmed", "data": {**last, "confirmed": True}}
+            elif not confirmation_error:
+                confirmation_error = str(current.get("message") or "status polling failed")
             if time.monotonic() >= deadline:
                 break
-            time.sleep(0.5)
+            time.sleep(self.poll_interval)
+        if confirmation_error:
+            return {
+                "success": True,
+                "message": (
+                    f"Power {wanted.lower()} accepted; device confirmation failed: "
+                    f"{confirmation_error}"
+                ),
+                "data": {
+                    **(last or {}),
+                    "state": (last or {}).get("state", "unknown"),
+                    "confirmed": False,
+                    "requested": wanted.lower(),
+                    "confirmation_error": confirmation_error,
+                },
+            }
         return {
             "success": True,
             "message": f"Power {wanted.lower()} accepted; device has not confirmed yet",
@@ -1212,6 +1502,12 @@ class DDPowerClient:
             off = self.set_state(False)
             if not off["success"]:
                 return off
+            if not off.get("data", {}).get("confirmed"):
+                return {
+                    "success": False,
+                    "message": f"Power {operation} aborted because OFF was not confirmed; ON was not sent",
+                    "data": {**off.get("data", {}), "confirmed": False, "requested": "off"},
+                }
             time.sleep(self.cycle_delay)
             on = self.set_state(True)
             if on["success"]:
@@ -1225,6 +1521,10 @@ class PowerRuntime:
 
     def __init__(self) -> None:
         self._gpiod: dict[tuple[str, int], GpiodCli] = {}
+
+    def close_all(self) -> None:
+        for gpio in self._gpiod.values():
+            gpio.close_all()
 
     def _backend(self, metadata: dict):
         backend = str(metadata.get("backend", "sysfs"))
@@ -1316,6 +1616,15 @@ class DeployRuntime:
         command = metadata.get("command")
         if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
             return {"success": False, "message": "Deploy resource has no command configured on this Agent"}
+        executable = shutil.which(command[0])
+        if executable is None:
+            return {
+                "success": False,
+                "message": (
+                    f"Deploy command '{command[0]}' is not installed or executable on this Agent"
+                ),
+            }
+        command = [executable, *command[1:]]
         url = str(params.get("url", ""))
         expected = str(params.get("sha256", "")).lower()
         timeout = max(5, min(int(metadata.get("timeout", DEFAULT_DEPLOY_TIMEOUT)), 3600))
@@ -1577,6 +1886,7 @@ def main() -> int:
         sd_notify("STOPPING=1")
         router.serial.close_all()
         router.tunnel.close_all()
+        router.power.close_all()
     log.info("TargetHub Agent stopped")
     return 0
 

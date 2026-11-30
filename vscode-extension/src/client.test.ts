@@ -15,10 +15,11 @@ describe('HubClient', () => {
   it('signs in, swaps the short access token for a personal API token and uses it', async () => {
     const { hub, fetchMock } = clientWith((url) => {
       if (url.endsWith('/auth/token')) return respond({ access_token: 'jwt' })
-      if (url.endsWith('/auth/api-tokens')) return respond({ token: 'thp_long' }, 201)
+      if (url.endsWith('/auth/api-tokens')) return respond({ id: 'token-id', token: 'thp_long' }, 201)
       return respond([])
     }, '')
     expect(await hub.login('alice', 'pw')).toBe('thp_long')
+    expect(hub.tokenId()).toBe('token-id')
     await hub.listTargets()
 
     const [, loginInit] = fetchMock.mock.calls[0]
@@ -71,6 +72,25 @@ describe('HubClient', () => {
     expect((error as HubError).status).toBe(0)
     expect((error as HubError).message).toContain('ECONNREFUSED')
   })
+
+  it('revokes only a legacy extension-managed personal token by prefix', async () => {
+    const { hub, fetchMock } = clientWith((url) => {
+      if (url.endsWith('/auth/api-tokens')) {
+        return respond([
+          { id: 'old-vscode', name: 'vscode@machine', prefix: 'thp_old-toke', revoked_at: null },
+          { id: 'manual', name: 'ci', prefix: 'thp_manual01', revoked_at: null },
+        ])
+      }
+      return respond(undefined)
+    }, 'thp_old-token-secret')
+
+    await hub.revokeLegacyVscodeToken('thp_old-token-secret')
+
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      'http://hub.test/api/v1/auth/api-tokens',
+      'http://hub.test/api/v1/auth/api-tokens/old-vscode',
+    ])
+  })
 })
 
 describe('HubClient serial and reservations', () => {
@@ -86,5 +106,47 @@ describe('HubClient serial and reservations', () => {
     await hub.reserveAny('nucleo', 60)
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ extend_minutes: 30 })
     expect(String(fetchMock.mock.calls[1][0])).toContain('/reservations/any')
+  })
+})
+
+describe('HubClient completed client surfaces', () => {
+  it('closes sessions and manages waitlist and artifacts', async () => {
+    const { hub, fetchMock } = clientWith(() => respond({ id: 'x', status: 'closed' }))
+    await hub.closeSession('s1')
+    await hub.joinWaitlist('t1', undefined, 30)
+    await hub.leaveWaitlist('w1')
+    await hub.deleteArtifact('a1')
+
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      'http://hub.test/api/v1/sessions/s1/close',
+      'http://hub.test/api/v1/waitlist',
+      'http://hub.test/api/v1/waitlist/w1',
+      'http://hub.test/api/v1/artifacts/a1',
+    ])
+  })
+
+  it('authenticates serial and tunnel WebSockets in the first frame', async () => {
+    const socket = {
+      readyState: 1,
+      once: vi.fn((_event: string, handler: () => void) => {
+        handler()
+        return socket
+      }),
+      on: vi.fn(() => socket),
+      send: vi.fn(),
+      close: vi.fn(),
+    }
+    const factory = vi.fn(() => socket)
+    const hub = new HubClient('https://hub.test/', 'secret', fetch, factory as never)
+
+    hub.serialWebSocket('serial 1')
+    hub.tunnelWebSocket('tunnel 1')
+
+    expect(factory.mock.calls.map(([url]) => url)).toEqual([
+      'wss://hub.test/api/v1/sessions/serial%201/serial/ws',
+      'wss://hub.test/api/v1/sessions/tunnel%201/tunnel/ws',
+    ])
+    expect(socket.send).toHaveBeenCalledTimes(2)
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'auth', token: 'secret' }))
   })
 })

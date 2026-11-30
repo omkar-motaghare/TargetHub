@@ -54,6 +54,8 @@ The installer detects the supported APT distribution, installs Docker Engine/Com
 | --- | --- | --- |
 | `--port 8080` | `-Port 8080` | Change published port |
 | `--project team_a` | `-Project team_a` | Change Compose project name |
+| `--bind 192.168.3.100` | `-Bind 192.168.3.100` | Limit publication to one host interface |
+| `--domain hub.example.com` | `-Domain hub.example.com` | Publish Caddy HTTPS on 80/443 |
 | `--url <scrubbed-url-domain> | `-Url <scrubbed-url-domain> | Override detected public address |
 | `--image <ref>` | `-Image <ref>` | Pull an approved image instead of building source |
 | `--skip-deps` | `-SkipDependencyInstall` | For IT-managed hosts only |
@@ -100,6 +102,13 @@ scripts/restore.sh --yes <backup-file>
 ```
 
 Before upgrading, create and verify a backup. Pull the approved commit/release and rerun the platform installer. See [Upgrade and rollback](../operations/upgrade.md) and [Backup and restore](../deployment/backup.md).
+
+## HTTPS
+
+Use `--domain`/`-Domain` only when the hostname has public DNS and ACME can reach ports 80/443. The
+installer enables the Caddy overlay, writes the HTTPS `TARGETHUB_PUBLIC_URL`, and stops publishing the
+API port directly. For a trusted closed lab without public DNS, keep the default HTTP URL and bind it to
+the lab interface; do not forward it from an internet router.
 
 ## Known limitations
 

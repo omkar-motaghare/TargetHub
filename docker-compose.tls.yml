@@ -12,8 +12,8 @@ services:
     environment:
       TARGETHUB_DOMAIN: ${TARGETHUB_DOMAIN:?set TARGETHUB_DOMAIN to the hub DNS name}
     ports:
-      - "80:80"
-      - "443:443"
+      - "${TARGETHUB_TLS_BIND:-127.0.0.1}:80:80"
+      - "${TARGETHUB_TLS_BIND:-127.0.0.1}:443:443"
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - targethub-caddy-data:/data

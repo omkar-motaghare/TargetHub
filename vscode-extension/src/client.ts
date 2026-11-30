@@ -1,3 +1,7 @@
+import { readFile } from 'node:fs/promises'
+import { basename } from 'node:path'
+import WebSocket from 'ws'
+
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -11,7 +15,27 @@ export type Availability = { state: string; reserved_by: string | null; reserved
 export type Target = { id: string; name: string; enabled: boolean; tags?: string[]; availability?: Availability | null }
 export type Reservation = { id: string; target_id: string; user_id: string; status: string; starts_at?: string; ends_at?: string }
 export type Session = { id: string; target_id: string; capability_type: string; status: string; reservation_id?: string }
+export type WaitlistEntry = {
+  id: string
+  target_id?: string
+  tag?: string
+  status: string
+  position?: number
+  reservation_id?: string
+}
+export type Artifact = { id: string; name: string; description?: string; size_bytes: number; sha256: string }
+export type Team = { id: string; name: string; description?: string; members: string[]; target_ids: string[] }
+export type TranscriptHit = {
+  session_id: string
+  target: string
+  user_id: string
+  started_at: string
+  line: number
+  text: string
+}
 export type Fetch = typeof fetch
+type Socket = Pick<WebSocket, 'on' | 'once' | 'send' | 'close' | 'readyState' | 'pause' | 'resume'>
+export type WebSocketFactory = (url: string) => Socket
 
 async function detail(response: Response): Promise<string> {
   const text = await response.text()
@@ -25,14 +49,22 @@ async function detail(response: Response): Promise<string> {
 
 export class HubClient {
   private user: string | undefined
+  private apiTokenId: string | undefined
 
   constructor(
     private readonly baseUrl: string,
     private token: string | undefined,
     private readonly doFetch: Fetch = fetch,
+    private readonly socketFactory: WebSocketFactory = (url) => new WebSocket(url),
   ) {}
 
-  private async request<T>(method: string, path: string, body?: unknown, form?: URLSearchParams): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    form?: URLSearchParams,
+    upload?: FormData,
+  ): Promise<T> {
     const headers: Record<string, string> = {}
     if (this.token) headers.Authorization = `Bearer ${this.token}`
     if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -41,7 +73,7 @@ export class HubClient {
       response = await this.doFetch(`${this.baseUrl.replace(/\/$/, '')}/api/v1${path}`, {
         method,
         headers,
-        body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
+        body: upload ?? form ?? (body === undefined ? undefined : JSON.stringify(body)),
       })
     } catch (error) {
       throw new HubError(0, `Cannot reach TargetHub: ${error instanceof Error ? error.message : String(error)}`)
@@ -59,10 +91,33 @@ export class HubClient {
     const form = new URLSearchParams({ username, password, grant_type: '' })
     const session = await this.request<{ access_token: string }>('POST', '/auth/token', undefined, form)
     this.token = session.access_token
-    const created = await this.request<{ token: string }>('POST', '/auth/api-tokens', { name: tokenName, expires_days: 365 })
+    const created = await this.request<{ token: string; id: string }>('POST', '/auth/api-tokens', {
+      name: tokenName,
+      expires_days: 365,
+    })
     this.token = created.token
+    this.apiTokenId = created.id
     this.user = username
     return created.token
+  }
+
+  tokenId(): string | undefined {
+    return this.apiTokenId
+  }
+
+  revokeApiToken(tokenId: string): Promise<void> {
+    return this.request('DELETE', `/auth/api-tokens/${encodeURIComponent(tokenId)}`)
+  }
+
+  async revokeLegacyVscodeToken(token: string): Promise<void> {
+    const tokens = await this.request<Array<{ id: string; name: string; prefix: string; revoked_at?: string | null }>>(
+      'GET',
+      '/auth/api-tokens',
+    )
+    const record = tokens.find(
+      (item) => !item.revoked_at && item.name.startsWith('vscode@') && item.prefix === token.slice(0, 12),
+    )
+    if (record) await this.revokeApiToken(record.id)
   }
 
   async username(): Promise<string> {
@@ -72,6 +127,10 @@ export class HubClient {
 
   listTargets(): Promise<Target[]> {
     return this.request('GET', '/targets')
+  }
+
+  listTags(): Promise<string[]> {
+    return this.request('GET', '/targets/tags')
   }
 
   reserve(targetId: string, minutes: number): Promise<Reservation> {
@@ -105,9 +164,17 @@ export class HubClient {
     return this.request('POST', '/sessions', { reservation_id: reservationId, capability_type: capabilityType })
   }
 
-  async activeSessions(capabilityType: string): Promise<Session[]> {
-    const sessions = await this.request<Session[]>('GET', '/sessions')
-    return sessions.filter((s) => s.status === 'active' && s.capability_type === capabilityType)
+  listSessions(): Promise<Session[]> {
+    return this.request('GET', '/sessions')
+  }
+
+  closeSession(sessionId: string): Promise<Session> {
+    return this.request('POST', `/sessions/${encodeURIComponent(sessionId)}/close`)
+  }
+
+  async activeSessions(capabilityType?: string): Promise<Session[]> {
+    const sessions = await this.listSessions()
+    return sessions.filter((s) => s.status === 'active' && (!capabilityType || s.capability_type === capabilityType))
   }
 
   execute(sessionId: string, operation: string, params: Record<string, unknown> = {}) {
@@ -128,5 +195,84 @@ export class HubClient {
       `/sessions/${sessionId}/serial/read?size=65536&wait_ms=${waitMs}`,
     )
     return result.data?.data_text ?? ''
+  }
+
+  private websocket(sessionId: string, kind: 'serial' | 'tunnel'): Socket {
+    const url = `${this.baseUrl.replace(/\/$/, '').replace(/^http/, 'ws')}/api/v1/sessions/${encodeURIComponent(
+      sessionId,
+    )}/${kind}/ws`
+    const socket = this.socketFactory(url)
+    socket.once('open', () => socket.send(JSON.stringify({ type: 'auth', token: this.token ?? '' })))
+    return socket
+  }
+
+  serialWebSocket(sessionId: string): Socket {
+    return this.websocket(sessionId, 'serial')
+  }
+
+  tunnelWebSocket(sessionId: string): Socket {
+    return this.websocket(sessionId, 'tunnel')
+  }
+
+  joinWaitlist(targetId: string | undefined, tag: string | undefined, minutes: number): Promise<WaitlistEntry> {
+    return this.request('POST', '/waitlist', {
+      target_id: targetId,
+      tag,
+      duration_minutes: minutes,
+      note: null,
+    })
+  }
+
+  listWaitlist(): Promise<WaitlistEntry[]> {
+    return this.request('GET', '/waitlist')
+  }
+
+  leaveWaitlist(entryId: string): Promise<WaitlistEntry> {
+    return this.request('DELETE', `/waitlist/${encodeURIComponent(entryId)}`)
+  }
+
+  async uploadArtifact(path: string, description?: string): Promise<Artifact> {
+    const data = await readFile(path)
+    const form = new FormData()
+    form.append('file', new Blob([data]), basename(path))
+    if (description) form.append('description', description)
+    return this.request('POST', '/artifacts', undefined, undefined, form)
+  }
+
+  listArtifacts(): Promise<Artifact[]> {
+    return this.request('GET', '/artifacts')
+  }
+
+  deleteArtifact(artifactId: string): Promise<void> {
+    return this.request('DELETE', `/artifacts/${encodeURIComponent(artifactId)}`)
+  }
+
+  deploy(sessionId: string, params: { artifact_id?: string; url?: string; sha256?: string }) {
+    return this.request<{ message: string; data: Record<string, unknown> }>(
+      'POST',
+      `/sessions/${encodeURIComponent(sessionId)}/execute`,
+      { operation: 'deploy', params },
+    )
+  }
+
+  searchTranscripts(text: string, targetId?: string): Promise<{ hits: TranscriptHit[]; truncated: boolean }> {
+    const query = new URLSearchParams({ q: text, days: '30' })
+    if (targetId) query.set('target_id', targetId)
+    return this.request('GET', `/transcripts/search?${query}`)
+  }
+
+  myTeams(): Promise<string[]> {
+    return this.request('GET', '/teams/mine')
+  }
+
+  listTeams(): Promise<Team[]> {
+    return this.request('GET', '/teams')
+  }
+
+  usageReport(days = 30): Promise<Record<string, unknown>> {
+    const end = new Date()
+    const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000)
+    const query = new URLSearchParams({ from: start.toISOString(), to: end.toISOString() })
+    return this.request('GET', `/reports/usage?${query}`)
   }
 }

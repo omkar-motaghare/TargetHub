@@ -14,6 +14,8 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Fresh first-admin bootstrap works and the token cannot create another first user.
 - [ ] Other machines on the trusted LAN can open `http://<server-ip>:8000/app`.
 - [ ] `.env` ACL/mode prevents ordinary users from reading secrets.
+- [x] 0.1.0 PostgreSQL backup restores into an isolated 0.2.0 database with all 3 users preserved;
+      migration `20261125_01`, readiness and authenticated API checks pass.
 
 ## B. Windows agent
 
@@ -29,13 +31,15 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 ## C. Raspberry Pi agent
 
 - [x] Raspberry Pi 4 Debian 12/ARM64 host prerequisites inventoried successfully.
-- [ ] Linux enrollment installs hardened systemd service.
-- [ ] Agent reports online within about 15 seconds.
+- [x] Raspberry Pi 5 Yocto 5.0.15 read-only-NFS host enrolled with a hardened persistent systemd service.
+- [x] Agent reports online 0.2.0 within about 15 seconds.
 - [ ] Stop service; server marks offline within about 45 seconds.
-- [ ] Reboot Pi; agent returns online automatically.
-- [ ] Stable `/dev/serial/by-id` resource is reported.
-- [ ] Browser console supports typing, buffering, reconnect and transcript download.
-- [ ] Session/reservation end releases the serial port.
+- [x] Reboot Pi twice; agent returns online automatically with stable credential and SSH host key.
+- [x] Stable `/dev/serial/by-id` resource is reported and mapped to a target.
+- [x] Browser/operation console accepts input and records 958 bytes of real board output.
+- [ ] Full buffering, reconnect, paste and special-key behavior is field verified.
+- [x] Session/reservation end releases the serial port for an independent reopen.
+- [x] CLI SSH tunnel completes an authenticated command through Agent → Pi port 22.
 - [ ] Relay power operation is verified with correct polarity.
 - [ ] Real flashing command succeeds and wrong checksum is rejected before flashing.
 
@@ -88,8 +92,10 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Rehearse rollback and document compatibility limits.
 - [ ] Logs contain request IDs but no passwords, tokens or provider keys.
 - [ ] Run 10+ browsing users and 3+ concurrent consoles without unacceptable degradation.
-- [ ] Resolve Gunicorn runtime/control-path permission warning.
+- [x] Resolve Gunicorn runtime/control-path permission warning.
 - [ ] Publish approved internal amd64/arm64 image and release notes.
+- [x] Backend 326 tests, frontend 47 tests, SDK 29 tests, extension 18 tests, lint, builds, wheel/VSIX and
+      live Agent E2E pass at the candidate checkout.
 
 ## Findings
 
@@ -97,3 +103,7 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-29 | `develop` | Windows server | Install | Docker build, migrations and healthy stack completed after installer fixes | Info | Verified manually |
 | 2026-11-29 | `develop` | Raspberry Pi 4 | Agent host | Debian 12/ARM64 prerequisites pass; physical target not yet attached | Info | Inventory captured |
+| 2026-11-30 | `4d74462` | Raspberry Pi 5 / Yocto | Agent | Persistent Agent, FTDI serial, 0600 config, J-Link USB discovery, port release, SSH tunnel and two reboot recoveries passed | Info | Verified |
+| 2026-11-30 | `4d74462` | 0.2.0 lab server | Upgrade | 0.1.0 PostgreSQL backup restored/migrated to 0.2.0; three users preserved and old volume retained for rollback | Info | Verified |
+| 2026-11-30 | `4d74462` | Pi external services | Blocker | NTP/DNS has zero successful packets; HTTP is explicit closed-lab mode until HTTPS clock validation works | High | Pending network |
+| 2026-11-30 | `4d74462` | DD / J-Link | Blocker | Authoritative DD PDF/live endpoint and ARM64 J-Link tools/Commander Script are unavailable | High | Pending external inputs |

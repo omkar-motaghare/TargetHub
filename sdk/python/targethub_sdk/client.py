@@ -7,6 +7,7 @@ and CI) or with :meth:`TargetHubClient.login` for interactive use.
 from __future__ import annotations
 
 import os
+import ssl
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -52,6 +53,7 @@ class TargetHubClient:
         self.token = token
         self.refresh_token: str | None = None
         self._username: str | None = None
+        self.verify = verify
         self._http = httpx.Client(
             base_url=f"{self.base_url}/api/v1",
             timeout=timeout,
@@ -320,6 +322,14 @@ class TargetHubClient:
     def tunnel_ws_url(self, session_id: str) -> str:
         return self.base_url.replace("http", "ws", 1) + f"/api/v1/sessions/{session_id}/tunnel/ws"
 
+    def websocket_connect_kwargs(self) -> dict[str, Any]:
+        """TLS options for ``websockets.connect`` matching the REST client's verification."""
+        if not self.serial_ws_url("").startswith("wss:") or self.verify is True:
+            return {}
+        if self.verify is False:
+            return {"ssl": ssl._create_unverified_context()}  # noqa: SLF001 - stdlib-supported purpose
+        return {"ssl": ssl.create_default_context(cafile=str(self.verify))}
+
     def power(self, session_id: str, operation: str) -> dict[str, Any]:
         return self.execute(session_id, operation)
 
@@ -358,6 +368,9 @@ class TargetHubClient:
 
     def list_artifacts(self, mine: bool = False) -> list[dict[str, Any]]:
         return self._request("GET", "/artifacts", params={"mine": "true"} if mine else None)
+
+    def get_artifact(self, artifact_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/artifacts/{artifact_id}")
 
     def delete_artifact(self, artifact_id: str) -> None:
         self._request("DELETE", f"/artifacts/{artifact_id}")
@@ -409,6 +422,21 @@ class TargetHubClient:
 
     def notifications(self, unread: bool = False) -> list[dict[str, Any]]:
         return self._request("GET", "/notifications", params={"unread": "true"} if unread else None)
+
+    def mark_notifications_read(self, notification_id: str | None = None) -> dict[str, int]:
+        params = {"id": notification_id} if notification_id else None
+        return self._request("POST", "/notifications/read", params=params)
+
+    # ------------------------------------------------------------------ health checks
+
+    def get_health_check(self, target_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/targets/{target_id}/health-check")
+
+    def health_check_results(self, target_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        return self._request("GET", f"/targets/{target_id}/health-check/results", params={"limit": limit})
+
+    def run_health_check(self, target_id: str) -> dict[str, Any]:
+        return self._request("POST", f"/targets/{target_id}/health-check/run")
 
     # ------------------------------------------------------------------ admin
 

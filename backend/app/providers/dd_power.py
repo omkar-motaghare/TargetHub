@@ -17,6 +17,7 @@ Configuration (capability ``provider_config``)::
       "node_id": 1,
       "endpoint": 2,
       "api_key_env": "TARGETHUB_DD_API_KEY",   # optional; key lives in the hub env
+      "allow_insecure_http": True,              # only for a trusted closed lab
       "cycle_delay_seconds": 3,
       "confirm_timeout_seconds": 10,
       "timeout_seconds": 10
@@ -54,6 +55,8 @@ DD_ERRORS = {
 def _number(value: Any, name: str, minimum: float, maximum: float, default: float) -> float:
     if value is None or value == "":
         return default
+    if isinstance(value, bool):
+        raise ValueError(f"DD power '{name}' must be a number")
     try:
         parsed = float(value)
     except (TypeError, ValueError) as exc:
@@ -77,6 +80,15 @@ class DDKeyMissing(Exception):
     """The capability names an API key variable that is not set on the server."""
 
 
+class DDRedirectError(Exception):
+    """DD attempted to redirect a credentialed control or status request."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise DDRedirectError(f"DD server returned redirect {code}; redirects are disabled")
+
+
 @dataclass(slots=True, frozen=True)
 class DDPowerConfig:
     base_url: str
@@ -94,7 +106,14 @@ class DDPowerConfig:
 def build_dd_config(cfg: dict[str, Any]) -> DDPowerConfig:
     base_url = str(cfg.get("base_url", "")).strip().rstrip("/")
     parsed = urllib.parse.urlparse(base_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
         raise ValueError("DD power requires 'base_url' like http://dd-server:5003")
     hub_mac = str(cfg.get("hub_mac", "")).strip().upper()
     if not MAC_PATTERN.fullmatch(hub_mac):
@@ -106,17 +125,28 @@ def build_dd_config(cfg: dict[str, Any]) -> DDPowerConfig:
             raise ValueError("DD power 'api_key_env' must be an environment variable name")
     if "api_key" in cfg:
         raise ValueError("Do not store the DD API key in TargetHub; set 'api_key_env' and put the key in the server environment")
+    tls_skip_verify = cfg.get("tls_skip_verify", False)
+    if not isinstance(tls_skip_verify, bool):
+        raise ValueError("DD power 'tls_skip_verify' must be a boolean")
+    allow_insecure_http = cfg.get("allow_insecure_http", False)
+    if not isinstance(allow_insecure_http, bool):
+        raise ValueError("DD power 'allow_insecure_http' must be a boolean")
+    if parsed.scheme == "http" and api_key_env and not allow_insecure_http:
+        raise ValueError(
+            "DD power requires HTTPS when using an API key; set 'allow_insecure_http' only "
+            "on a trusted closed lab network"
+        )
     return DDPowerConfig(
         base_url=base_url,
         hub_mac=hub_mac,
-        node_id=_integer(cfg.get("node_id"), "node_id", 0),
-        endpoint=_integer(cfg.get("endpoint"), "endpoint", 0),
+        node_id=_integer(cfg.get("node_id"), "node_id", 1),
+        endpoint=_integer(cfg.get("endpoint"), "endpoint", 1),
         api_key_env=api_key_env or None,
         timeout_seconds=_number(cfg.get("timeout_seconds"), "timeout_seconds", 1, 60, 10),
         confirm_timeout_seconds=_number(cfg.get("confirm_timeout_seconds"), "confirm_timeout_seconds", 0, 120, 10),
         cycle_delay_seconds=_number(cfg.get("cycle_delay_seconds"), "cycle_delay_seconds", 0.5, 120, 3),
         poll_interval_seconds=_number(cfg.get("poll_interval_seconds"), "poll_interval_seconds", 0.05, 5, 0.5),
-        tls_skip_verify=bool(cfg.get("tls_skip_verify", False)),
+        tls_skip_verify=tls_skip_verify,
     )
 
 
@@ -153,10 +183,17 @@ class DDPowerProvider(TargetProvider):
         context = None
         if self.config.tls_skip_verify and self.config.base_url.startswith("https://"):
             context = ssl._create_unverified_context()  # noqa: S323 - explicit opt-out
+        opener = urllib.request.build_opener(
+            _NoRedirect(),
+            urllib.request.HTTPSHandler(context=context),
+        )
         try:
-            with urllib.request.urlopen(request, timeout=self.config.timeout_seconds, context=context) as response:
+            with opener.open(request, timeout=self.config.timeout_seconds) as response:
                 raw = response.read().decode("utf-8")
-                return response.status, (json.loads(raw) if raw else {})
+                payload = json.loads(raw) if raw else {}
+                if not isinstance(payload, dict):
+                    raise ValueError("response body must be a JSON object")
+                return response.status, payload
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace")
             try:
@@ -189,10 +226,12 @@ class DDPowerProvider(TargetProvider):
     def _transport_error(exc: Exception) -> str:
         if isinstance(exc, DDKeyMissing):
             return str(exc)
+        if isinstance(exc, DDRedirectError):
+            return str(exc)
         if isinstance(exc, (urllib.error.URLError, OSError)):
             return f"DD server is unreachable: {getattr(exc, 'reason', exc)}"
         if isinstance(exc, ValueError):
-            return f"DD server returned an unexpected response: {exc}"
+            return f"DD server returned a malformed response: {exc}"
         raise exc
 
     # ---------------------------------------------------------------- operations
@@ -200,14 +239,20 @@ class DDPowerProvider(TargetProvider):
     def status(self) -> ProviderOperationResult:
         try:
             code, payload = self._call("GET", self._status_path())
+            endpoint = payload.get("endpoint")
+            node = payload.get("node")
+            if code == 200:
+                if not isinstance(endpoint, dict) or not isinstance(node, dict):
+                    raise ValueError("status response must contain 'endpoint' and 'node' objects")
+                state = str(endpoint.get("current_state", "")).strip().lower()
+                if state not in {"on", "off"}:
+                    raise ValueError("status response has an invalid 'endpoint.current_state'")
+                if not isinstance(node.get("is_connected"), bool):
+                    raise ValueError("status response has an invalid 'node.is_connected'")
         except Exception as exc:  # noqa: BLE001 - mapped to a user-facing message
             return ProviderOperationResult(False, self._transport_error(exc), self._meta())
         if code != 200:
             return self._failure(code, payload)
-        endpoint = payload.get("endpoint") or {}
-        node = payload.get("node") or {}
-        state = str(endpoint.get("current_state", "")).strip().lower()
-        state = state if state in {"on", "off"} else "unknown"
         return ProviderOperationResult(
             True,
             "Power status",
@@ -242,17 +287,38 @@ class DDPowerProvider(TargetProvider):
 
         deadline = time.monotonic() + self.config.confirm_timeout_seconds
         last: dict[str, Any] = {}
+        confirmation_error = ""
         while True:
             current = self.status()
             if current.success:
                 last = current.data or {}
-                if last.get("state") == wanted.lower():
+                if (
+                    last.get("state") == wanted.lower()
+                    and last.get("node_connected") is True
+                ):
                     return ProviderOperationResult(
                         True, f"Power {wanted.lower()} confirmed by device", {**last, "confirmed": True}
                     )
+            elif not confirmation_error:
+                confirmation_error = current.message
             if time.monotonic() >= deadline:
                 break
             time.sleep(self.config.poll_interval_seconds)
+        if confirmation_error:
+            return ProviderOperationResult(
+                True,
+                (
+                    f"Power {wanted.lower()} command accepted by DD; device confirmation failed: "
+                    f"{confirmation_error}"
+                ),
+                {
+                    **self._meta(),
+                    **last,
+                    "confirmed": False,
+                    "requested": wanted.lower(),
+                    "confirmation_error": confirmation_error,
+                },
+            )
         return ProviderOperationResult(
             True,
             f"Power {wanted.lower()} command accepted by DD; device has not confirmed yet",
@@ -263,6 +329,16 @@ class DDPowerProvider(TargetProvider):
         off = self._set(False)
         if not off.success:
             return off
+        if not (off.data or {}).get("confirmed"):
+            return ProviderOperationResult(
+                False,
+                f"Power {label} aborted because OFF was not confirmed; ON was not sent",
+                {
+                    **(off.data or {}),
+                    "requested": "off",
+                    "confirmed": False,
+                },
+            )
         time.sleep(self.config.cycle_delay_seconds if delay is None else delay)
         on = self._set(True)
         if not on.success:

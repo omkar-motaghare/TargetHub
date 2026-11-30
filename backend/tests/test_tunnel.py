@@ -8,6 +8,7 @@ import json
 import socket
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,10 @@ class EchoServer:
     def _handle(self, conn):
         received = 0
         with conn:
-            conn.sendall(b"SSH-2.0-fake\r\n")
+            try:
+                conn.sendall(b"SSH-2.0-fake\r\n")
+            except OSError:
+                return
             while True:
                 try:
                     data = conn.recv(4096)
@@ -70,7 +74,10 @@ class EchoServer:
                 if not data:
                     return
                 received += len(data)
-                conn.sendall(data.upper())
+                try:
+                    conn.sendall(data.upper())
+                except OSError:
+                    return
                 if self.hang_up_after is not None and received >= self.hang_up_after:
                     return
 
@@ -142,6 +149,34 @@ def test_agent_tunnel_roundtrip_with_binary_data(agent_module, echo):
         router.tunnel.close_all()
 
 
+def test_agent_tunnel_applies_backpressure_without_dropping_or_reordering(
+    agent_module, monkeypatch
+):
+    monkeypatch.setattr(agent_module, "SERIAL_BUFFER_BYTES", 257)
+    peer, agent_socket = socket.socketpair()
+    channel = agent_module.TcpChannel("r1", "s1", "socketpair", agent_socket)
+    payload = bytes(range(251)) * 80
+    sender = threading.Thread(target=peer.sendall, args=(payload,))
+    sender.start()
+    received = bytearray()
+    dropped = 0
+    try:
+        sender.join(timeout=0.2)
+        for _ in range(1000):
+            data, discarded = channel.read(113, 1)
+            received.extend(data)
+            dropped += discarded
+            if len(received) == len(payload):
+                break
+        sender.join(timeout=5)
+        assert not sender.is_alive()
+        assert bytes(received) == payload
+        assert dropped == 0
+    finally:
+        channel.close()
+        peer.close()
+
+
 def test_agent_tunnel_destination_comes_only_from_local_config(agent_module, echo):
     router = agent_module.OperationRouter(tunnel_config(echo.port))
     forged = op("open")
@@ -197,6 +232,9 @@ def test_agent_tunnel_reports_eof_and_can_reopen(agent_module):
         assert eof
         assert not router.execute(op("write", data_b64=b64(b"more")))["success"]
         assert router.execute(op("open"))["success"]  # same session reconnects
+        deadline = time.monotonic() + 1
+        while server.connections < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert server.connections == 2
     finally:
         router.tunnel.close_all()
@@ -236,6 +274,79 @@ def test_agent_tunnel_starts_and_stops_helper_command(agent_module, tmp_path):
         assert router.execute(op("close"))["success"]
         assert process.poll() is not None  # helper stopped with the tunnel
     finally:
+        router.tunnel.close_all()
+
+
+def test_agent_tunnel_serializes_opens_and_reaps_replaced_helpers(
+    agent_module, echo, monkeypatch
+):
+    first_connect = threading.Event()
+    second_connect = threading.Event()
+    release_first = threading.Event()
+    original_connect = agent_module.socket.create_connection
+    connection_count = 0
+
+    def controlled_connect(destination, *args, **kwargs):
+        nonlocal connection_count
+        connection_count += 1
+        if connection_count == 1:
+            first_connect.set()
+            assert release_first.wait(5)
+        elif connection_count == 2:
+            second_connect.set()
+        return original_connect(destination, *args, **kwargs)
+
+    class FakeProcess:
+        def __init__(self):
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = 0
+
+        def kill(self):
+            self.returncode = -9
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    processes = []
+
+    def fake_popen(*args, **kwargs):
+        process = FakeProcess()
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(agent_module.socket, "create_connection", controlled_connect)
+    monkeypatch.setattr(agent_module.subprocess, "Popen", fake_popen)
+    router = agent_module.OperationRouter(
+        tunnel_config(echo.port, command=["gdbserver", "localhost:3333"])
+    )
+    results = {}
+    first = threading.Thread(
+        target=lambda: results.setdefault("first", router.execute(op("open", "s1")))
+    )
+    second = threading.Thread(
+        target=lambda: results.setdefault("second", router.execute(op("open", "s2")))
+    )
+    try:
+        first.start()
+        assert first_connect.wait(2)
+        second.start()
+        assert not second_connect.wait(0.2)
+        release_first.set()
+        first.join(5)
+        second.join(5)
+        assert not first.is_alive() and not second.is_alive()
+        assert results["first"]["success"] and results["second"]["success"]
+        assert list(router.tunnel._channels) == ["r1"]
+        assert len(processes) == 2
+        assert processes[0].poll() is not None
+        assert processes[1].poll() is None
+    finally:
+        release_first.set()
         router.tunnel.close_all()
 
 
@@ -336,6 +447,33 @@ def test_websocket_tunnel_announces_when_the_board_hangs_up(tmp_path, monkeypatc
                 router.tunnel.close_all()
     finally:
         server.close()
+
+
+def test_websocket_disconnect_closes_agent_tunnel_promptly(
+    tmp_path, monkeypatch, agent_module, echo
+):
+    with api_client(tmp_path, monkeypatch) as (client, _db):
+        _admin, alice, agent_id, credential, session, _res, router = _tunnel_lab(
+            client, agent_module, echo.port
+        )
+        try:
+            with FakeAgent(client, agent_id, credential, router.execute) as fake:
+                with client.websocket_connect(
+                    f"/api/v1/sessions/{session['id']}/tunnel/ws"
+                ) as ws:
+                    ws.send_text(json.dumps({"type": "auth", "token": alice}))
+                    assert json.loads(ws.receive_text())["type"] == "ready"
+                    assert router.tunnel._channels
+                for _ in range(30):
+                    if not router.tunnel._channels:
+                        break
+                    threading.Event().wait(0.1)
+                assert not router.tunnel._channels
+                assert any(
+                    seen.get("operation") == "close" for seen in fake.seen
+                )
+        finally:
+            router.tunnel.close_all()
 
 
 def test_websocket_tunnel_rejects_bad_token_and_other_users(tmp_path, monkeypatch, agent_module, echo):

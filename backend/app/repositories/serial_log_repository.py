@@ -26,6 +26,10 @@ class SerialLogRepository:
     def append(self, session_id: str, direction: str, text: str) -> bool:
         if not text:
             return False
+        # PostgreSQL text columns reject NUL bytes even though SQLite accepts
+        # them. Keep the binary byte stream in the live response/data_hex while
+        # storing a visible, searchable representation in the transcript.
+        text = text.replace("\x00", r"\x00")
         size = len(text.encode("utf-8"))
         if self.stored_bytes(session_id) + size > MAX_TRANSCRIPT_BYTES:
             return False
@@ -35,7 +39,11 @@ class SerialLogRepository:
                 session_id=session_id, direction=direction, size=size, data=text, created_at=datetime.now(UTC)
             )
         )
-        self.db.commit()
+        try:
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
         return True
 
     def chunks(self, session_id: str, include_input: bool = False) -> list[SerialLogChunk]:

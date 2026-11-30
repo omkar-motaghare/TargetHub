@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [develop, main]
   pull_request:
@@ -72,6 +73,12 @@ jobs:
           .venv/bin/python -m alembic upgrade head
           .venv/bin/python -m alembic downgrade base
           .venv/bin/python -m alembic upgrade head
+      - name: PostgreSQL backup and restore round trip
+        env:
+          SECRET_KEY: ci-test-secret-that-is-long-enough-123
+          DATABASE_URL: postgresql://targethub:targethub@localhost:5432/targethub
+          TARGETHUB_TEST_POSTGRES_URL: postgresql://targethub:targethub@localhost:5432/targethub
+        run: backend/.venv/bin/python -m pytest -q backend/tests/test_backup_restore.py::test_postgres_backup_restore_live
 
   frontend:
     name: Frontend (typecheck, unit tests, build)

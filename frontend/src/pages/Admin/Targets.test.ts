@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { capabilityPayload } from './Targets'
+import { capabilityGuidance, capabilityPayload } from './Targets'
 
 const base = {
   name: 'Power', capability_type: 'power' as const, enabled: true, agent_id: null, resource_id: null, provider_key: '', json: '{}',
@@ -32,5 +32,13 @@ describe('capabilityPayload', () => {
 
   it('rejects invalid JSON for custom bridges', () => {
     expect(() => capabilityPayload({ ...base, capability_type: 'jlink', backend: 'custom', json: '{oops', config: {} })).toThrow(/not valid JSON/)
+  })
+})
+
+describe('capabilityGuidance', () => {
+  it('distinguishes Agent tunnel forwarding from SSH and Telnet network providers', () => {
+    expect(capabilityGuidance('tunnel')).toContain('Agent TCP forwarding')
+    expect(capabilityGuidance('ssh')).toContain('Use type Tunnel')
+    expect(capabilityGuidance('telnet')).toContain('server-side network provider')
   })
 })

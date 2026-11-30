@@ -11,7 +11,8 @@
 param(
     [string]$Project = 'targethub',
     [int]$Port = 8000,
-    [string]$Bind = '0.0.0.0',
+    [string]$Bind = '127.0.0.1',
+    [string]$Domain = '',
     [string]$Url = '',
     [string]$Image = '',
     [switch]$NoStart,
@@ -36,6 +37,17 @@ function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-DomainName([string]$Name) {
+    if ($Name.Length -gt 253) { return $false }
+    foreach ($label in $Name.Split('.')) {
+        if ($label.Length -eq 0 -or $label.Length -gt 63 -or
+            $label -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$') {
+            return $false
+        }
+    }
+    return $true
 }
 
 function Restart-Elevated {
@@ -202,27 +214,56 @@ function Register-TargetHubStartup([string]$RepositoryRoot) {
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -Force | Out-Null
 }
 
-function Ensure-Firewall([int]$ListenPort) {
+function Ensure-Firewall([int[]]$ListenPorts, [string]$Profiles = 'Private,Domain') {
     $name = 'TargetHub Server'
-    if (-not (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow -Protocol TCP -LocalPort $ListenPort -Profile Private,Domain | Out-Null
+    $rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
+    if ($rule) {
+        Remove-NetFirewallRule -DisplayName $name
     }
+    New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow -Protocol TCP -LocalPort $ListenPorts -Profile $Profiles | Out-Null
 }
 
-Restart-Elevated
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 $EnvFile = Join-Path $Root '.env'
 
 if ($Project -notmatch '^[a-z0-9][a-z0-9_-]*$') { Fail 'Invalid -Project.' }
 if ($Port -lt 1 -or $Port -gt 65535) { Fail 'Invalid -Port.' }
+$parsedBind = $null
+if (-not [Net.IPAddress]::TryParse($Bind, [ref]$parsedBind) -or $parsedBind.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) {
+    Fail 'Invalid -Bind. Use an IPv4 address.'
+}
+if ($Domain) {
+    if (-not (Test-DomainName $Domain)) { Fail 'Invalid -Domain. Use a DNS name without a scheme, port, or path.' }
+    $domainUrl = New-Url 'https' $Domain 443
+    if ($Url -and $Url -ne $domainUrl) { Fail "-Url must match $domainUrl when -Domain is used." }
+    $Url = $domainUrl
+} elseif ($Url) {
+    $parsedUrl = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$parsedUrl) -or $parsedUrl.Scheme -notin @('http', 'https')) {
+        Fail 'Invalid -Url. Use an absolute HTTP or HTTPS URL.'
+    }
+}
 
-Ensure-Docker
-Convert-ShellScriptsToLf $Root
-if (-not $Url) { $Url = New-Url 'http' (Get-ServerIPv4) $Port }
+if (-not $NoStart) { Restart-Elevated }
+if (-not $Url) {
+    $urlHost = if ($Bind -eq '127.0.0.1') { '127.0.0.1' } else { Get-ServerIPv4 }
+    $Url = New-Url 'http' $urlHost $Port
+}
 
 if ((Test-Path $EnvFile) -and -not $Force) {
     Write-Host 'Reusing existing .env.'
+    if ($PSBoundParameters.ContainsKey('Project')) { Set-EnvValue 'COMPOSE_PROJECT_NAME' $Project }
+    if ($PSBoundParameters.ContainsKey('Port')) { Set-EnvValue 'TARGETHUB_PORT' $Port }
+    if ($PSBoundParameters.ContainsKey('Bind')) { Set-EnvValue 'TARGETHUB_BIND' $Bind }
+    if ($Domain) {
+        Set-EnvValue 'TARGETHUB_DOMAIN' $Domain
+        Set-EnvValue 'TARGETHUB_TLS_BIND' '0.0.0.0'
+        Set-EnvValue 'COMPOSE_FILE' 'docker-compose.yml;docker-compose.tls.yml'
+    }
+    if ($PSBoundParameters.ContainsKey('Url') -or $Domain) {
+        Set-EnvValue 'TARGETHUB_PUBLIC_URL' $Url
+    }
     # Repair a public URL written by an earlier faulty installer revision.
     $existingUrl = Get-EnvValue 'TARGETHUB_PUBLIC_URL'
     $parsed = $null
@@ -230,6 +271,7 @@ if ((Test-Path $EnvFile) -and -not $Force) {
         Write-Host "Repairing TARGETHUB_PUBLIC_URL -> $Url"
         Set-EnvValue 'TARGETHUB_PUBLIC_URL' $Url
     }
+    if ($Image) { Set-EnvValue 'TARGETHUB_IMAGE' $Image }
 } else {
     if (Test-Path $EnvFile) { Copy-Item $EnvFile "$EnvFile.bak" -Force }
     $lines = @(
@@ -244,12 +286,22 @@ if ((Test-Path $EnvFile) -and -not $Force) {
         'LOG_LEVEL=INFO',
         'API_WORKERS=2'
     )
+    if ($Domain) {
+        $lines += @(
+            "TARGETHUB_DOMAIN=$Domain",
+            'TARGETHUB_TLS_BIND=0.0.0.0',
+            'COMPOSE_FILE=docker-compose.yml;docker-compose.tls.yml'
+        )
+    }
     if ($Image) { $lines += "TARGETHUB_IMAGE=$Image" }
     Write-EnvFile $lines
     Write-Host 'Wrote .env with generated secrets.'
 }
 
 if ($NoStart) { Write-Host 'Setup complete (-NoStart).'; exit 0 }
+
+Ensure-Docker
+Convert-ShellScriptsToLf $Root
 
 $configuredImage = Get-EnvValue 'TARGETHUB_IMAGE'
 if ($configuredImage -and $configuredImage -ne 'targethub:local') {
@@ -268,16 +320,20 @@ if ($LASTEXITCODE -ne 0) {
     Fail 'TargetHub did not become healthy.'
 }
 
-$liveUrl = New-Url 'http' '127.0.0.1' $Port '/health/live'
-$readyUrl = New-Url 'http' '127.0.0.1' $Port '/health/ready'
 try {
-    Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 -Uri $liveUrl | Out-Null
-    Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 -Uri $readyUrl | Out-Null
+    docker compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=4)"
+    if ($LASTEXITCODE -ne 0) { throw 'liveness check failed' }
+    docker compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"
+    if ($LASTEXITCODE -ne 0) { throw 'readiness check failed' }
 } catch {
     Fail "API verification failed: $($_.Exception.Message)"
 }
 
-Ensure-Firewall $Port
+if ($Domain) {
+    Ensure-Firewall @(80, 443) 'Any'
+} elseif ($Bind -eq '0.0.0.0') {
+    Ensure-Firewall @($Port) 'Private,Domain'
+}
 Register-TargetHubStartup $Root
 
 Write-Host ''

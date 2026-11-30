@@ -10,7 +10,10 @@ A Raspberry Pi 4 or 5 is a suitable always-on lab agent for USB-serial adapters,
 - Synchronized time (`timedatectl`).
 - Prefer wired Ethernet and a powered USB hub for permanent installations.
 
-Validated host inventory to date: Raspberry Pi 4 Model B Rev 1.2, Debian 12 Bookworm, ARM64, Linux 6.6, Python 3.11, synchronized NTP, working outbound DNS/HTTP(S), `gpiochip0`, and membership in `dialout`, `gpio` and `plugdev`. Agent enrollment and physical-board validation remain pending.
+Validated host inventory includes a Raspberry Pi 4 on Debian 12 and a Raspberry Pi 5 on Yocto 5.0.15
+with a read-only NFS root. The Pi 5 now runs a persistent TargetHub 0.2.0 Agent, FTDI serial, key-only
+SSH, a TargetHub SSH tunnel resource and USB/J-Link discovery. The Pi 5's external DNS/NTP path remains
+blocked, so HTTPS enrollment is still gated on clock/network repair.
 
 ## Prepare
 
@@ -25,6 +28,10 @@ gpioinfo
 ## Enroll
 
 In TargetHub, open **Admin → Agents**, create a Linux enrollment and run the generated command on the Pi. The installer creates a `targethub` system user, installs the agent under `/opt/targethub-agent`, writes protected configuration under `/etc/targethub-agent`, and enables `targethub-agent@<instance>.service`.
+
+For read-only-root images, use `--persistent-root` for image staging or perform a controlled maintenance
+remount while running the verified installer. The maintenance window must end with the root read-only,
+the config at mode 0600, the service account in serial/GPIO groups and the unit enabled for reboot.
 
 ```bash
 systemctl status 'targethub-agent@*'
@@ -67,3 +74,14 @@ gpioinfo
 8. Unplug/replug devices and verify predictable recovery.
 
 See the [agent guide](agent-guide.md) and [manual verification checklist](../MANUAL_VERIFICATION_CHECKLIST.md).
+
+## 2026-11-30 field result
+
+- Persistent systemd Agent, 0600 config and dedicated UID/GID verified across two cold reboots.
+- Real FTDI serial session read 958 transcript bytes, accepted input, closed cleanly and allowed an
+  independent reopen by the `targethub` user.
+- CLI SSH tunnel completed an authenticated command through TargetHub → Agent → Pi port 22.
+- Legacy serial logger was disabled to avoid two readers; SSH host keys are persistent and password auth
+  is disabled.
+- The SEGGER J-Link is visible on USB. ARM64 J-Link software, board wiring/Commander Script and a relay
+  mapping are not present, so flashing and GPIO/DD power remain open field tests.

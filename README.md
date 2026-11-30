@@ -6,10 +6,12 @@ TargetHub is an internal embedded-lab orchestration platform for sharing physica
 
 **Current version line:** `0.2.x` development baseline  
 **Canonical branch:** `develop`  
-**Current maturity:** internal pilot and real-hardware qualification  
+**Current maturity:** internal production pilot with real serial/SSH hardware qualification
 **License:** Apache-2.0
 
-> TargetHub has broad application and automated-test coverage, but production qualification is still in progress. Windows server installation has been exercised successfully. Raspberry Pi, Windows-agent, relay, serial, real-board, debugger, upgrade, backup/restore and reboot-recovery checks remain part of the manual qualification plan.
+> TargetHub 0.2.0 is running on the lab server and a persistent Raspberry Pi 5 agent has passed enrollment,
+> real FTDI serial, PostgreSQL transcript, SSH tunnel, SSH-key persistence and two reboot tests. Real DD
+> power, relay polarity and ARM64 J-Link flashing still require the external lab infrastructure.
 
 ## What TargetHub provides
 
@@ -25,6 +27,9 @@ TargetHub is an internal embedded-lab orchestration platform for sharing physica
 | Agents | Linux, Raspberry Pi and Windows agents with outbound-only communication |
 | Administration | Admin/user/viewer roles, teams, audit, health checks, notifications, reports and API tokens |
 | Automation | REST API, Python SDK/CLI, VS Code extension and CI/HIL workflows |
+
+The Python CLI and VS Code extension cover the production user workflow: reservations/waitlist,
+sessions, serial consoles, tunnels, power, deploy/artifacts, transcript search, teams and reports.
 
 ## Deployment model
 
@@ -104,6 +109,7 @@ The Windows enrollment installer now installs Python 3.12 and `pyserial` automat
 | Logs | `docker compose logs -f api` |
 | Restart | `docker compose restart` |
 | Re-run/repair install | Windows: `scripts\install.ps1`; Linux: `scripts/install.sh` |
+| Public HTTPS | `scripts/install.sh --domain hub.example.com` or the equivalent PowerShell option |
 | Backup | `scripts/backup.sh backups/` |
 | Restore | `scripts/restore.sh --yes <backup>` |
 | Upgrade | Back up, pull `develop` or an approved release, rerun the installer |
@@ -115,6 +121,10 @@ Keep `.env` stable and backed up. `-Force`/`--force` rotates secrets and should 
 ## Current limitations and release blockers
 
 - Real-hardware field qualification is incomplete.
+- DD is mock-contract verified; the authoritative DD API PDF, API key/live endpoint and physical relay are
+  required for field qualification.
+- Raspberry Pi relay/GPIO polarity, unplug/replug, ARM64 J-Link flashing and the current NTP outage remain
+  open hardware gates.
 - Windows server startup currently depends on Docker Desktop and a registered logon-triggered task; pre-logon Windows Server behavior still needs qualification.
 - Published-image installation and signed internal distribution are not yet the default; source builds are currently supported.
 - Automated backup scheduling, rollback orchestration and a `targethub doctor` command are planned production-hardening work.

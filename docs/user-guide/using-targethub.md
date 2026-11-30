@@ -86,6 +86,10 @@ forwards these through the lab agent, so you reach the board without any network
 session, then on your computer (one-time setup: `pip install targethub-sdk websockets`, then
 `targethub login`):
 
+This forwarding is available only from a **Tunnel** capability. Capability types named **SSH** or
+**Telnet** in Target administration refer to server-side network providers and do not support
+`targethub tunnel`.
+
 ```bash
 targethub tunnel <session-id> --local-port 2222      # leave running
 ssh -p 2222 root@127.0.0.1                           # in another terminal

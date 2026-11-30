@@ -79,11 +79,12 @@ class Hub:
             raise SystemExit(f"{method} {path} failed ({exc.code}): {detail}") from None
 
 
-def wait_for(url: str, seconds: float = 30) -> None:
+def wait_for(url: str, seconds: float = 30, headers: dict | None = None) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=3):
+            request = urllib.request.Request(url, headers=headers or {})
+            with urllib.request.urlopen(request, timeout=3):
                 return
         except urllib.error.HTTPError:
             return
@@ -108,8 +109,8 @@ def main() -> int:
     processes: list[subprocess.Popen] = []
 
     def spawn(name: str, command: list[str]) -> subprocess.Popen:
-        log = open(work / f"{name}.log", "ab")
-        proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
+        with open(work / f"{name}.log", "ab") as log:
+            proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
         processes.append(proc)
         return proc
 
@@ -138,10 +139,23 @@ def main() -> int:
     hub.token = tokens["access_token"]
 
     # 1. DD mock
-    spawn("dd-mock", [sys.executable, str(SIM_DIR / "dd_mock_server.py"), "--port", str(args.dd_port),
-                      "--hub-mac", MAC, "--api-key", DD_KEY, "--confirm-delay", "0.7"])
+    dd_command = [
+        sys.executable,
+        str(SIM_DIR / "dd_mock_server.py"),
+        "--port",
+        str(args.dd_port),
+        "--hub-mac",
+        MAC,
+        "--api-key",
+        DD_KEY,
+        "--confirm-delay",
+        "0.7",
+    ]
+    if args.dd_url_for_hub:
+        dd_command.extend(["--host", "0.0.0.0"])
+    spawn("dd-mock", dd_command)
     dd_local = f"http://127.0.0.1:{args.dd_port}"
-    wait_for(f"{dd_local}/_mock/state")
+    wait_for(f"{dd_local}/_mock/state", headers={"X-API-Key": DD_KEY})
     dd_for_hub = args.dd_url_for_hub or dd_local
 
     # 2. Virtual board following DD node 1 / endpoint 1
@@ -192,7 +206,8 @@ def main() -> int:
     def dd_power(endpoint: int) -> dict:
         return {"name": "Power (DD)", "capability_type": "power", "provider_config": {
             "driver": "dd", "base_url": dd_for_hub, "hub_mac": MAC, "node_id": 1, "endpoint": endpoint,
-            "api_key_env": "TARGETHUB_DD_API_KEY", "cycle_delay_seconds": 2, "confirm_timeout_seconds": 5}}
+            "api_key_env": "TARGETHUB_DD_API_KEY", "cycle_delay_seconds": 2, "confirm_timeout_seconds": 5,
+            "allow_insecure_http": True}}
 
     _, existing = hub.call("GET", "/targets")
     for target in existing:
@@ -221,7 +236,7 @@ Demo lab is running (logs in {work}).
   * Reserve DEMO-BOARD-01, open its Console session and its Power session.
   * Power ON: the virtual board boots on the console. Power cycle/reset: it reboots.
   * Type 'help' in the console.
-  * DD mock controls: {dd_local}/_mock/state, POST {dd_local}/_mock/emergency?active=1
+  * DD mock controls: use X-API-Key: {DD_KEY}, GET {dd_local}/_mock/state
 
   The hub must have TARGETHUB_DD_API_KEY={DD_KEY} in its environment for DD power.
 

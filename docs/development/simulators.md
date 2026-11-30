@@ -5,7 +5,7 @@ team, developing, and CI.
 
 | Tool | What it simulates | Platforms |
 | --- | --- | --- |
-| `tools/simulators/dd_mock_server.py` | The DD Endpoint Control API: control/status, 202 + delayed confirmation, API key, 400/401/404/423/500 | Windows, Linux, macOS |
+| `tools/simulators/dd_mock_server.py` | The repository-documented DD Endpoint Control mock: control/status, 202 + delayed confirmation, API key, 400/401/404/423/500 | Windows, Linux, macOS |
 | `tools/simulators/virtual_board.py` | A board on a pseudo-terminal: boot log, `board>` prompt, `help`/`version`/`uptime`/`echo`/`reboot`; follows a DD endpoint so it boots when powered on | Linux, macOS, Raspberry Pi |
 | Agent `sim://…` resources | A built-in virtual board inside the agent (echoing console) | all, including Windows |
 | `tools/demo_lab.py` | Starts the DD mock, the virtual board and a local agent; creates demo targets | all |
@@ -58,11 +58,17 @@ No simulated providers are involved: the server runs real DD and agent code path
 ```bash
 python tools/simulators/dd_mock_server.py --port 5003 --hub-mac AA:BB:CC:DD:EE:FF --api-key demo-dd-key \
   --nodes 2 --endpoints 10 --confirm-delay 0.7
-curl -X POST 'http://localhost:5003/_mock/emergency?active=1'     # 423 on control
-curl -X POST 'http://localhost:5003/_mock/fail-next?status=500'   # next control fails
-curl -X POST 'http://localhost:5003/_mock/disconnect?node_id=1'   # device stops confirming
-curl http://localhost:5003/_mock/state                            # every endpoint
+curl -H 'X-API-Key: demo-dd-key' -X POST 'http://localhost:5003/_mock/emergency?active=1'
+curl -H 'X-API-Key: demo-dd-key' -X POST 'http://localhost:5003/_mock/fail-next?status=500'
+curl -H 'X-API-Key: demo-dd-key' -X POST 'http://localhost:5003/_mock/disconnect?node_id=1'
+curl -H 'X-API-Key: demo-dd-key' http://localhost:5003/_mock/state
 ```
+
+With `--api-key`, include the same `X-API-Key` header on all `/_mock` requests too. The mock binds to
+`127.0.0.1` by default. A non-loopback `--host` requires `--api-key` unless
+`--allow-unauthenticated-network` is explicitly provided for an isolated lab. The mock is not an
+authoritative DD API specification; validate real-installation field names and statuses against the
+authoritative DD documentation before production use.
 
 ## Virtual serial on Windows
 

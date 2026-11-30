@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -39,9 +43,19 @@ def _provider(url, **overrides):
     cfg = {
         "driver": "dd", "base_url": url, "hub_mac": MAC, "node_id": 1, "endpoint": 2,
         "api_key_env": "TARGETHUB_DD_KEY", "cycle_delay_seconds": 0.5,
-        "confirm_timeout_seconds": 3, "poll_interval_seconds": 0.05, **overrides,
+        "confirm_timeout_seconds": 3, "poll_interval_seconds": 0.05,
+        "allow_insecure_http": True, **overrides,
     }
     return DDPowerProvider("dd-1", build_dd_config(cfg))
+
+
+def _agent_module():
+    spec = importlib.util.spec_from_file_location(
+        "agent_dd", ROOT / "backend" / "app" / "web" / "agent" / "targethub_agent.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_on_waits_for_device_confirmation(dd, api_key):
@@ -59,6 +73,20 @@ def test_unconfirmed_command_is_reported_honestly(dd, api_key):
     result = _provider(url, confirm_timeout_seconds=0.3).execute("on")
     assert result.success and result.data["confirmed"] is False
     assert "not confirmed" in result.message
+
+
+def test_cycle_stops_when_off_is_unconfirmed(dd, api_key):
+    state, url = dd
+    state.disconnected.add(1)
+    state.nodes[1]["is_connected"] = False
+    state.endpoints[(1, 2)]["current_state"] = "ON"
+
+    result = _provider(url, confirm_timeout_seconds=0.1).execute("cycle")
+
+    assert not result.success
+    assert result.data["confirmed"] is False
+    assert "OFF was not confirmed" in result.message
+    assert [command["state"] for command in state.commands] == ["OFF"]
 
 
 def test_cycle_and_reset_are_off_then_on(dd, api_key):
@@ -97,6 +125,58 @@ def test_unreachable_dd_server(api_key):
     assert not result.success and "unreachable" in result.message
 
 
+def test_poll_failure_is_distinct_from_unconfirmed_state(dd, api_key, monkeypatch):
+    _state, url = dd
+    provider = _provider(url, confirm_timeout_seconds=0.1)
+    monkeypatch.setattr(
+        provider,
+        "_call",
+        lambda method, _path, _body=None: (
+            (202, {}) if method == "POST" else (_ for _ in ()).throw(urllib.error.URLError("poll failed"))
+        ),
+    )
+
+    result = provider.execute("off")
+
+    assert result.success
+    assert result.data["confirmed"] is False
+    assert result.data["confirmation_error"] == "DD server is unreachable: poll failed"
+    assert "confirmation failed" in result.message
+
+
+def test_malformed_status_response_is_a_failure(dd, api_key, monkeypatch):
+    _state, url = dd
+    provider = _provider(url)
+    monkeypatch.setattr(provider, "_call", lambda *_args, **_kwargs: (200, {"endpoint": {}}))
+
+    result = provider.execute("status")
+
+    assert not result.success
+    assert "malformed response" in result.message
+    assert "node" in result.message
+
+
+def test_status_requires_an_explicit_connected_node(dd, api_key, monkeypatch):
+    state, url = dd
+    provider = _provider(url)
+    monkeypatch.setattr(
+        provider,
+        "_call",
+        lambda *_args, **_kwargs: (
+            200,
+            {
+                "endpoint": {"current_state": "ON"},
+                "node": {"is_connected": None},
+            },
+        ),
+    )
+
+    result = provider.execute("status")
+
+    assert not result.success
+    assert "node.is_connected" in result.message
+
+
 def test_missing_api_key_variable_is_reported_as_such(dd, monkeypatch):
     monkeypatch.delenv("TARGETHUB_DD_KEY", raising=False)
     _state, url = dd
@@ -111,13 +191,31 @@ def test_missing_api_key_variable_is_reported_as_such(dd, monkeypatch):
         {"base_url": "ftp://x"},
         {"hub_mac": "nope"},
         {"node_id": "x"},
+        {"node_id": 0},
+        {"base_url": "http://user:secret@dd:5003"},
         {"api_key": "inline-secret"},
         {"api_key_env": "lower-case"},
+        {"tls_skip_verify": "false"},
+        {"allow_insecure_http": "false"},
+        {"cycle_delay_seconds": True},
     ],
 )
 def test_config_validation(bad):
     cfg = {"driver": "dd", "base_url": "http://dd:5003", "hub_mac": MAC, "node_id": 1, "endpoint": 2, **bad}
     with pytest.raises(ValueError):
+        build_dd_config(cfg)
+
+
+def test_config_requires_explicit_opt_in_for_http_api_key():
+    cfg = {
+        "driver": "dd",
+        "base_url": "http://dd:5003",
+        "hub_mac": MAC,
+        "node_id": 1,
+        "endpoint": 2,
+        "api_key_env": "TARGETHUB_DD_KEY",
+    }
+    with pytest.raises(ValueError, match="allow_insecure_http"):
         build_dd_config(cfg)
 
 
@@ -139,6 +237,7 @@ def test_server_only_lab_without_agents(dd, api_key, tmp_path, monkeypatch):
                             "driver": "dd", "base_url": url, "hub_mac": MAC, "node_id": 1, "endpoint": 3,
                             "api_key_env": "TARGETHUB_DD_KEY", "cycle_delay_seconds": 0.5,
                             "confirm_timeout_seconds": 3, "poll_interval_seconds": 0.05,
+                            "allow_insecure_http": True,
                         },
                     }
                 ],
@@ -185,17 +284,160 @@ def test_simulated_power_is_refused_in_production(tmp_path, monkeypatch):
         assert ok.status_code == 201 and ok.json()["capabilities"][0]["mode"] == "simulated"
 
 
-def test_agent_dd_backend(dd):
+def test_agent_dd_backend(dd, monkeypatch):
     """Agent fallback when only the Agent host can reach the DD server."""
     _state, url = dd
-    spec = importlib.util.spec_from_file_location(
-        "agent_dd", ROOT / "backend" / "app" / "web" / "agent" / "targethub_agent.py"
-    )
-    agent = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(agent)
+    monkeypatch.setenv("TARGETHUB_DD_KEY", "dd-secret")
+    agent = _agent_module()
     metadata = {"backend": "dd", "base_url": url, "hub_mac": MAC, "node_id": 2, "endpoint": 1,
-                "api_key": "dd-secret", "confirm_timeout": 3, "cycle_delay": 0.5}
+                "api_key_env": "TARGETHUB_DD_KEY", "confirm_timeout_seconds": 3,
+                "cycle_delay_seconds": 0.5, "poll_interval_seconds": 0.05,
+                "allow_insecure_http": True}
     power = agent.PowerRuntime()
     assert power.execute("on", metadata)["data"]["confirmed"] is True
     assert power.execute("status", metadata)["data"]["state"] == "on"
     assert power.execute("cycle", metadata)["success"]
+
+
+def test_agent_dd_rejects_inline_or_missing_key(monkeypatch):
+    agent = _agent_module()
+    metadata = {
+        "backend": "dd",
+        "base_url": "http://127.0.0.1:5003",
+        "hub_mac": MAC,
+        "node_id": 1,
+        "endpoint": 1,
+    }
+    power = agent.PowerRuntime()
+
+    inline = power.execute("status", {**metadata, "api_key": "secret"})
+    assert not inline["success"] and "use 'api_key_env'" in inline["message"]
+
+    monkeypatch.delenv("TARGETHUB_DD_KEY", raising=False)
+    missing = power.execute("status", {**metadata, "api_key_env": "TARGETHUB_DD_KEY"})
+    assert not missing["success"] and "not set on the Agent" in missing["message"]
+
+
+def test_agent_dd_cycle_stops_when_off_is_unconfirmed(dd, monkeypatch):
+    state, url = dd
+    state.disconnected.add(2)
+    state.nodes[2]["is_connected"] = False
+    state.endpoints[(2, 1)]["current_state"] = "ON"
+    monkeypatch.setenv("TARGETHUB_DD_KEY", "dd-secret")
+    agent = _agent_module()
+    metadata = {
+        "backend": "dd",
+        "base_url": url,
+        "hub_mac": MAC,
+        "node_id": 2,
+        "endpoint": 1,
+        "api_key_env": "TARGETHUB_DD_KEY",
+        "confirm_timeout_seconds": 0.1,
+        "poll_interval_seconds": 0.05,
+        "allow_insecure_http": True,
+    }
+
+    result = agent.PowerRuntime().execute("reset", metadata)
+
+    assert not result["success"] and "OFF was not confirmed" in result["message"]
+    assert [command["state"] for command in state.commands] == ["OFF"]
+
+
+def test_agent_dd_maps_malformed_and_poll_failures(monkeypatch):
+    agent = _agent_module()
+    metadata = {
+        "base_url": "http://127.0.0.1:5003",
+        "hub_mac": MAC,
+        "node_id": 1,
+        "endpoint": 1,
+        "confirm_timeout_seconds": 0,
+    }
+    client = agent.DDPowerClient(metadata)
+    monkeypatch.setattr(client, "_call", lambda *_args, **_kwargs: (200, {"endpoint": {}}))
+    assert "malformed response" in client.status()["message"]
+
+    def call(method, *_args, **_kwargs):
+        if method == "POST":
+            return 202, {}
+        raise urllib.error.URLError("poll failed")
+
+    monkeypatch.setattr(client, "_call", call)
+    result = client.set_state(True)
+    assert result["success"] and result["data"]["confirmed"] is False
+    assert "confirmation failed" in result["message"]
+    assert result["data"]["confirmation_error"] == "DD server is unreachable: poll failed"
+
+
+def test_redirects_are_not_followed_with_api_key(dd, api_key):
+    _state, url = dd
+    seen = []
+
+    class Recorder(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("X-API-Key"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"endpoint": {"current_state": "ON"}, "node": {}}).encode())
+
+        def log_message(self, _fmt, *_args):
+            pass
+
+    destination = ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
+    destination_thread = threading.Thread(target=destination.serve_forever, daemon=True)
+    destination_thread.start()
+
+    class Redirector(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header(
+                "Location",
+                f"http://127.0.0.1:{destination.server_port}/capture",
+            )
+            self.end_headers()
+
+        def log_message(self, _fmt, *_args):
+            pass
+
+    redirector = ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+    redirect_thread = threading.Thread(target=redirector.serve_forever, daemon=True)
+    redirect_thread.start()
+    try:
+        result = _provider(f"http://127.0.0.1:{redirector.server_port}").execute("status")
+        assert not result.success
+        assert "redirect" in result.message
+
+        agent = _agent_module()
+        agent_result = agent.PowerRuntime().execute(
+            "status",
+            {
+                "backend": "dd",
+                "base_url": f"http://127.0.0.1:{redirector.server_port}",
+                "hub_mac": MAC,
+                "node_id": 1,
+                "endpoint": 2,
+                "api_key_env": "TARGETHUB_DD_KEY",
+                "allow_insecure_http": True,
+            },
+        )
+        assert not agent_result["success"]
+        assert "redirect" in agent_result["message"]
+        assert seen == []
+    finally:
+        redirector.shutdown()
+        destination.shutdown()
+
+
+def test_mock_controls_require_configured_api_key(dd):
+    _state, url = dd
+    request = urllib.request.Request(f"{url}/_mock/state")
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=2)
+    assert error.value.code == 401
+
+    request = urllib.request.Request(
+        f"{url}/_mock/state",
+        headers={"X-API-Key": "dd-secret"},
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        assert response.status == 200

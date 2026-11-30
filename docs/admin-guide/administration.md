@@ -70,6 +70,10 @@ Agent-backed capabilities only reference a resource. The actual device path, GPI
 command lives in the agent's local configuration, so a compromised server cannot make an agent open
 arbitrary devices or run arbitrary commands.
 
+Only the **SSH / Telnet / GDB tunnel** capability provides end-to-end TCP forwarding. The capability
+types **SSH**, **Telnet**, **FTP** and **Network** select server-side network provider families and
+their controller/configuration contracts; they are not Agent tunnel resources.
+
 #### HTTP power controller contract
 
 ```text
