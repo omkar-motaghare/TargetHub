@@ -1,24 +1,27 @@
 # TargetHub documentation
 
-TargetHub lets an embedded team share lab hardware safely: reserve a board, get exclusive access to its
-serial console, power and firmware deploy, and give it back, from the browser, CLI, SDK, VS Code or CI.
+TargetHub lets an embedded team reserve and safely use shared physical or IP-accessible targets. Each team operates its own server instance and may attach Linux, Raspberry Pi or Windows agents for serial, relays, deployment tools and restricted network tunnels.
 
 ## Start here
 
-| I want to… | Read |
+| Goal | Guide |
 | --- | --- |
-| Install a server for my team | [Installation](getting-started/install.md) |
-| Use the lab as an engineer | [User guide](user-guide/using-targethub.md) |
-| Add boards, users, policy, webhooks | [Administration](admin-guide/administration.md) |
-| Attach boards via a Raspberry Pi, Linux PC or Windows PC | [Agent guide](agents/agent-guide.md) |
-| Control DD power | [DD power system](power/dd-power.md) |
+| Understand current maturity and blockers | [Current project status](project-status.md) |
+| Install a Windows or Linux server | [Installation](getting-started/install.md) |
+| Use TargetHub as an engineer | [User guide](user-guide/using-targethub.md) |
+| Add users, targets, teams and policy | [Administration](admin-guide/administration.md) |
+| Enroll Linux, Raspberry Pi or Windows hardware hosts | [Agent guide](agents/agent-guide.md) |
+| Prepare a Raspberry Pi | [Raspberry Pi](agents/raspberry-pi.md) |
 | Use TargetHub from scripts and CI | [CLI, SDK and CI](automation/ci-hil.md) |
-| Try it with no hardware | [Simulators and demo lab](development/simulators.md) |
-| Upgrade or fix something | [Upgrade](operations/upgrade.md) · [Troubleshooting](operations/troubleshooting.md) |
+| Upgrade, back up or troubleshoot | [Upgrade](operations/upgrade.md) · [Backup](deployment/backup.md) · [Troubleshooting](operations/troubleshooting.md) |
+| Qualify real hardware | [Manual verification checklist](MANUAL_VERIFICATION_CHECKLIST.md) |
 
-## Typical setups
+## Deployment patterns
 
-- **Reservations only**: server, targets without capabilities. Booking board for shared hardware.
-- **Reservations + DD power**: server talks to the DD power system directly. No agents.
-- **Full lab**: agents next to the boards provide serial consoles, relays and flashing; power from DD,
-  HTTP PDUs or agent relays.
+- **Reservation-only target:** no agent required. TargetHub coordinates ownership but cannot prevent direct-IP bypass.
+- **Server-side power target:** DD or HTTP power runs on the server; no agent required.
+- **Full embedded target:** an agent provides serial, relay power and deployment tools.
+- **IP-only enforced target:** a gateway agent on the target network provides a reservation-bound SSH/Telnet tunnel.
+- **Debug target:** an agent starts OpenOCD or J-Link GDB Server and forwards the session-bound GDB port.
+
+The default internal deployment uses the server IPv4 address and TCP port 8000. Keep it on a trusted organizational LAN/VPN and do not expose it publicly.

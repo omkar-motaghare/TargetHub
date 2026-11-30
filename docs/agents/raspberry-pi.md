@@ -1,54 +1,69 @@
-# Raspberry Pi as a lab agent
+# Raspberry Pi as a TargetHub agent
 
-A Raspberry Pi 4 or 5 makes a good agent: it sits next to the boards, takes USB-serial adapters and a relay
-HAT, and needs only outbound network access. Follow the [agent guide](agent-guide.md); this page lists
-the Pi-specific details.
+A Raspberry Pi 4 or 5 is a suitable always-on lab agent for USB-serial adapters, relay boards, flashing probes and network gateways. It connects outbound to TargetHub; no inbound agent port is required.
 
-## Prepare the Pi
+## Supported baseline
 
-- Raspberry Pi OS Bookworm (64-bit recommended; 32-bit armv7 also works), or any systemd Linux such as Ubuntu or Yocto.
-- `sudo apt install python3 curl gpiod`. No pip packages are needed.
-- Give it a stable hostname and a DHCP reservation, and keep the clock synced (`timedatectl`). Reservation
-  times and TLS both depend on it.
-- Prefer a powered USB hub for several USB-serial adapters.
+- Raspberry Pi OS Bookworm 64-bit or Debian 12/Ubuntu with `systemd`.
+- Python 3.9+.
+- Stable hostname and DHCP reservation/static IP.
+- Synchronized time (`timedatectl`).
+- Prefer wired Ethernet and a powered USB hub for permanent installations.
 
-## Install
+Validated host inventory to date: Raspberry Pi 4 Model B Rev 1.2, Debian 12 Bookworm, ARM64, Linux 6.6, Python 3.11, synchronized NTP, working outbound DNS/HTTP(S), `gpiochip0`, and membership in `dialout`, `gpio` and `plugdev`. Agent enrollment and physical-board validation remain pending.
 
-Run the **Linux** enrollment command from **Admin → Agents**. The installer:
+## Prepare
 
-- creates the `targethub` system user and adds it to `dialout`, `gpio` and `plugdev` when they exist;
-- installs `/opt/targethub-agent/targethub_agent.py` and `/etc/targethub-agent/<instance>.json` (0600);
-- enables `targethub-agent@<instance>.service` (hardened: `NoNewPrivileges`, `ProtectSystem=strict`,
-  `MemoryMax=64M`, 120 s watchdog);
-- works on minimal/BusyBox images without `curl`, `useradd` or `getent` (falls back to `wget`/Python and `adduser`).
+```bash
+sudo apt update
+sudo apt install -y python3 curl gpiod usbutils
+hostname -I
+timedatectl
+gpioinfo
+```
+
+## Enroll
+
+In TargetHub, open **Admin → Agents**, create a Linux enrollment and run the generated command on the Pi. The installer creates a `targethub` system user, installs the agent under `/opt/targethub-agent`, writes protected configuration under `/etc/targethub-agent`, and enables `targethub-agent@<instance>.service`.
+
+```bash
+systemctl status 'targethub-agent@*'
+sudo journalctl -u 'targethub-agent@*' -n 100 --no-pager
+```
+
+## Serial
+
+Use stable paths under `/dev/serial/by-id/` instead of `/dev/ttyUSB0` or `/dev/ttyACM0` when possible.
+
+```bash
+ls -la /dev/serial/by-id
+lsusb
+sudo dmesg | tail -n 50
+```
+
+The onboard UART may be occupied by the Linux serial console. Do not assign `/dev/serial0` until the login console is disabled and the required UART is confirmed.
 
 ## GPIO relays
 
 ```bash
-gpioinfo                     # list chips and lines
-gpioset gpiochip0 17=1       # libgpiod v1 syntax; quick manual relay test
+gpioinfo
 ```
 
-- Pi 4 and earlier: header GPIOs are on `gpiochip0`. Pi 5: usually `gpiochip4` (check `gpioinfo`).
-- Use `"backend": "gpiod"`. The legacy `sysfs` interface is gone on current kernels.
-- Most relay HATs are active-low (`"active_low": true`).
-- Never switch a target's supply directly from a GPIO pin; use a relay board or driver stage.
+- Pi 4 and earlier normally expose header GPIO through `gpiochip0`.
+- Pi 5 commonly uses `gpiochip4`; always confirm with `gpioinfo`.
+- Use the `gpiod` backend on current kernels.
+- Confirm active-high/active-low behavior before switching a relay.
+- Never power a target directly from a GPIO pin; use a relay board or transistor/driver stage.
 
-## Serial
+## Hardware qualification sequence
 
-Use the stable names under `/dev/serial/by-id/`. The Pi's own UART (`/dev/ttyAMA0`, `/dev/serial0`) can be
-declared too; disable the serial login console first (`raspi-config` → Interface → Serial: login shell
-*No*, hardware *Yes*).
+1. Enroll agent and verify heartbeat.
+2. Stop agent and confirm offline detection in about 45 seconds.
+3. Reboot Pi and verify automatic recovery.
+4. Connect one USB serial target and map its stable resource.
+5. Verify browser serial input/output, buffering and transcript download.
+6. Add one relay and verify status/on/off/cycle safely.
+7. Add one flashing tool and verify checksum-enforced deployment.
+8. Unplug/replug devices and verify predictable recovery.
 
-## Running the TargetHub server on a Pi
-
-The published image is multi-arch (`linux/arm64`), so a Pi 5 with 4 GB+ RAM and an SSD can host a small
-lab's server too: install Docker (`curl -fsSL https://get.docker.com | sh`) and use
-`scripts/install.sh --image ghcr.io/omkar-motaghare/targethub:0.2.0`.
-
-## Verification status
-
-The agent was verified on a Raspberry Pi 5 (Yocto, read-only NFS root) for enrollment, discovery, pty
-serial, fake-GPIO power, restart and offline detection in 0.1.0. The 0.2.0 agent (concurrent operations,
-buffered serial, DD fallback) is tested on x86_64 Linux and with simulators. Please run the
-[manual verification checklist](../MANUAL_VERIFICATION_CHECKLIST.md) on a real Pi with a relay and a board.
+See the [agent guide](agent-guide.md) and [manual verification checklist](../MANUAL_VERIFICATION_CHECKLIST.md).

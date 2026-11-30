@@ -1,6 +1,6 @@
 site_name: TargetHub
-site_description: Embedded lab orchestration - reservations, serial consoles, power and deploy
-repo_url: https://github.com/omkar-motaghare/TargetHub
+site_description: Internal embedded lab orchestration - reservations, serial, power, deploy and tunnels
+repo_url: https://<scrubbed-url-domain>/omkar-motaghare/TargetHub
 edit_uri: edit/develop/docs/
 theme:
   name: material
@@ -15,6 +15,7 @@ markdown_extensions:
       custom_checkbox: true
 nav:
   - Home: index.md
+  - Current status: project-status.md
   - Getting started:
       - Installation: getting-started/install.md
   - Guides:

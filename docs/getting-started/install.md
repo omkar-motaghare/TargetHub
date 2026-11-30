@@ -1,124 +1,109 @@
 # Installation
 
-TargetHub has two parts:
+TargetHub is installed once per team. The server contains the web UI, API, PostgreSQL database and artifact storage. Agents are optional and are installed only on machines that need to reach serial ports, relays, flashing tools or restricted network services.
 
-- **The server**: web UI, REST/WebSocket API and database. One per lab or team. It runs in Docker on Linux,
-  Windows or macOS, including an ARM64 Raspberry Pi 4/5 when you use the published multi-arch image.
-- **Agents** (optional): a small Python program on each machine that has boards plugged in. You need
-  one only for serial consoles, GPIO relays or deploy commands. Teams that use TargetHub just for
-  reservations and DD power control need no agents. See the [agent guide](../agents/agent-guide.md).
+## Supported server hosts
 
-## Requirements
-
-| | Minimum |
+| Platform | Supported path |
 | --- | --- |
-| Server host | 2 CPU, 2 GB RAM, 10 GB disk; Docker Engine 24+ with compose v2 (or Docker Desktop) |
-| Network | Users and agents reach the server on one port (8000 by default, or 443 with TLS). Agents only make outbound connections. |
-| Browsers | Current Chrome, Edge, Firefox or Safari |
+| Windows 10/11 | Docker Desktop with WSL 2; installed automatically by `scripts\install.ps1` |
+| Debian 12 | Docker Engine/Compose; installed automatically by `scripts/install.sh` |
+| Ubuntu 22.04/24.04 | Docker Engine/Compose; installed automatically |
+| Raspberry Pi OS Bookworm 64-bit | Docker Engine/Compose; suitable for a small instance, preferably with SSD |
 
-## Linux or macOS server
+Recommended minimum: 2 CPU cores, 4 GB RAM and 10 GB free disk. Use wired networking and a stable DHCP reservation or static address for a permanent server.
 
-```bash
-git clone https://github.com/omkar-motaghare/TargetHub.git
-cd TargetHub
-scripts/install.sh --url http://lab-hub.example.local:8000
-```
+The default internal URL is `http://<server-ip>:8000`. Keep it on a trusted organizational LAN or VPN. Do not forward port 8000 from an internet router.
 
-## Windows server (Docker Desktop)
-
-Install and start Docker Desktop (WSL 2 backend), then from PowerShell:
+## Windows: one command
 
 ```powershell
-git clone https://github.com/omkar-motaghare/TargetHub.git
+git clone https://<scrubbed-url-domain>/omkar-motaghare/TargetHub.git
 cd TargetHub
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Url http://LAB-HUB:8000
+git checkout develop
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-Allow the port through Windows Defender Firewall if other machines must reach it:
-`New-NetFirewallRule -DisplayName TargetHub -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow`.
+The installer requests UAC elevation and then:
+
+1. Installs Docker Desktop if absent.
+2. Starts Docker and verifies Compose v2.
+3. Detects the active IPv4 address.
+4. Generates `.env` with random secrets and restricted ACLs.
+5. Builds and starts TargetHub and PostgreSQL.
+6. Verifies `/health/live` and `/health/ready`.
+7. Creates a Windows Defender Firewall rule for Private/Domain profiles.
+8. Registers `TargetHub Server Startup` for automatic restart after user logon.
+
+If WSL or Docker requires a reboot, reboot and run the same command again. Do not use `-Force`; the installer will reuse the existing secrets and data.
+
+## Linux: one command
+
+```bash
+git clone https://<scrubbed-url-domain>/omkar-motaghare/TargetHub.git
+cd TargetHub
+git checkout develop
+sudo ./scripts/install.sh
+```
+
+The installer detects the supported APT distribution, installs Docker Engine/Compose and host prerequisites when absent, enables Docker at boot, generates mode-`0600` configuration, starts the stack and performs health checks. Containers use `restart: unless-stopped` so they return after reboot.
 
 ## Installer options
 
-| install.sh | install.ps1 | Meaning | Default |
-| --- | --- | --- | --- |
-| `--url URL` | `-Url` | Public URL users **and agents** use. It is embedded in agent install commands. | `http://<host>:<port>` |
-| `--port N` | `-Port` | Host port | `8000` |
-| `--bind ADDR` | `-Bind` | Host address to publish on (`127.0.0.1` = this machine only) | `0.0.0.0` |
-| `--project NAME` | `-Project` | Compose project name; change it to run several labs on one host | `targethub` |
-| `--domain NAME` | `-Domain` | Enable the Caddy HTTPS overlay (ports 80/443, automatic certificates) | off |
-| `--image REF` | `-Image` | Use a published image (e.g. `ghcr.io/omkar-motaghare/targethub:0.2.0`) instead of building | build from source |
-| `--no-start` | `-NoStart` | Only write `.env` | |
-| `--force` | `-Force` | Regenerate `.env` (secrets change; old file saved as `.env.bak`) | |
-
-The installer writes `.env` with random `SECRET_KEY`, `POSTGRES_PASSWORD`, `ADMIN_BOOTSTRAP_TOKEN` and
-`METRICS_TOKEN`, readable only by you. Running it again reuses `.env` and restarts the stack.
-Every setting is documented in [`.env.example`](https://github.com/omkar-motaghare/TargetHub/blob/develop/.env.example).
+| Linux | Windows | Purpose |
+| --- | --- | --- |
+| `--port 8080` | `-Port 8080` | Change published port |
+| `--project team_a` | `-Project team_a` | Change Compose project name |
+| `--url <scrubbed-url-domain> | `-Url <scrubbed-url-domain> | Override detected public address |
+| `--image <ref>` | `-Image <ref>` | Pull an approved image instead of building source |
+| `--skip-deps` | `-SkipDependencyInstall` | For IT-managed hosts only |
+| `--no-start` | `-NoStart` | Prepare dependencies/configuration without starting |
+| `--force` | `-Force` | Rotate all secrets; use only intentionally |
 
 ## First login
 
-1. Open `<url>/app`. A fresh server shows **Set up TargetHub**.
-2. Paste the bootstrap token the installer printed (also in `.env` as `ADMIN_BOOTSTRAP_TOKEN`), choose an
-   admin username and a password (8+ characters, not equal to the username).
-3. The bootstrap token stops working as soon as the first user exists.
+1. Open the URL printed by the installer, ending in `/app`.
+2. Enter the bootstrap token printed by the installer.
+3. Create the first administrator.
+4. Store `.env` securely and never paste it into chat, email or tickets.
 
-Lost the admin password? See [Administration → Recovering access](../admin-guide/administration.md#recovering-access).
+The bootstrap endpoint refuses additional setup after the first user exists.
 
-## Using a published image
-
-Tagged releases publish `ghcr.io/omkar-motaghare/targethub:<version>` for `linux/amd64` and `linux/arm64`.
-You still need this repository (for `docker-compose.yml` and the scripts), but nothing is compiled:
+## Validate
 
 ```bash
-scripts/install.sh --image ghcr.io/omkar-motaghare/targethub:0.2.0
+docker compose ps
+curl http://<scrubbed-url-domain>/health/live
+curl http://<scrubbed-url-domain>/health/ready
 ```
 
-## HTTPS
+Both `targethub-api-1` and `targethub-db-1` should be healthy.
 
-For anything beyond a closed lab network, serve TargetHub over HTTPS. Agents send long-lived credentials
-and refuse plain `http://` unless explicitly allowed.
+## Install an agent
+
+1. Go to **Admin → Agents**.
+2. Create a one-time enrollment for Linux/Raspberry Pi or Windows.
+3. Run the generated command on the agent host with administrative privileges.
+4. The Windows agent installer installs Python 3.12 and `pyserial` automatically when Python 3.10+ is absent.
+5. Wait for the agent to appear online and report resources.
+
+An agent is not needed for reservation-only targets or server-side DD/HTTP power. For IP-only access enforcement, place an agent on a gateway that can reach the target and configure a session-bound tunnel.
+
+## Day-2 operations
 
 ```bash
-scripts/install.sh --domain hub.example.com      # Caddy + Let's Encrypt, needs public DNS
+docker compose ps
+docker compose logs -f api
+docker compose restart
+scripts/backup.sh backups/
+scripts/restore.sh --yes <backup-file>
 ```
 
-Behind your own reverse proxy, see [TLS and network exposure](../deployment/tls.md).
+Before upgrading, create and verify a backup. Pull the approved commit/release and rerun the platform installer. See [Upgrade and rollback](../operations/upgrade.md) and [Backup and restore](../deployment/backup.md).
 
-## Power systems and secrets
+## Known limitations
 
-Secrets for power systems live **only in the server environment**, never in the database or UI. For the
-DD power system add the key to `.env` and restart:
-
-```bash
-echo 'TARGETHUB_DD_API_KEY=<key from the DD administrator>' >> .env
-docker compose up -d
-```
-
-Then follow [DD power](../power/dd-power.md).
-
-## Day-2 commands
-
-```bash
-docker compose ps                          # status
-docker compose logs -f api                 # server logs
-docker compose up -d                       # apply .env changes
-scripts/backup.sh backups/                 # database backup (see deployment/backup.md)
-docker compose exec api python -m app.manage list-users
-```
-
-Upgrades and rollbacks: [Upgrade guide](../operations/upgrade.md).
-
-## Running without Docker (evaluation or development)
-
-Python 3.12 and Node 22:
-
-```bash
-cd frontend && npm ci && npm run build && cp -r dist ../backend/app/web/react && cd ..
-bash scripts/bootstrap-backend.sh
-cd backend
-export SECRET_KEY=$(openssl rand -hex 32) ADMIN_BOOTSTRAP_TOKEN=$(openssl rand -hex 16)
-export DATABASE_URL=sqlite:///./targethub.db
-.venv/bin/alembic upgrade head
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
-
-SQLite is fine for a single small team. Use PostgreSQL (the compose default) for production.
+- Windows automatic server startup currently uses Docker Desktop plus a logon-triggered scheduled task; pre-logon behavior still needs qualification.
+- Source builds are currently the default. Internal published images are the intended production distribution.
+- HTTP traffic is unencrypted. Use only on trusted internal networks; use the documented reverse-proxy/TLS path when required.
+- Automated backup scheduling, `targethub doctor` and fully orchestrated rollback remain planned production-hardening work.

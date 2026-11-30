@@ -1,24 +1,58 @@
 # Roadmap
 
-## Done in 0.2.0
+## Product direction
 
-Reservations with policy, extend, reserve-by-tag, waitlist and calendar · roles admin/user/viewer, refresh and
-API tokens · WebSocket serial console with transcripts · DD power from the server · HTTP power · GPIO and
-deploy on agents · Windows agents · notifications and Slack/Teams/generic webhooks · Windows server installer ·
-CI with PostgreSQL, Windows and Docker jobs · multi-arch image release workflow · full documentation.
+TargetHub is an internal product. Each engineering team installs, operates and maintains its own independent instance on Windows or Linux. Installation, upgrade, backup, diagnostics and hardware onboarding must not require detailed Docker, Python, Node.js or PostgreSQL knowledge.
 
-## Next (proposed priorities)
+## Implemented on `develop`
 
-1. **Field validation**: run the [manual checklist](../MANUAL_VERIFICATION_CHECKLIST.md) on real DD
-   hardware, a Raspberry Pi with relays and a Windows agent; fix what differs.
-2. ~~**SSH/Telnet access to targets**~~ *(done, unreleased: agent tunnels bound to the session, `targethub tunnel`)*
-3. ~~**Debugger integration**~~ *(done, unreleased: the same tunnel starts an OpenOCD/J-Link GDB server for the session; VS Code `miDebuggerServerAddress`)*
-4. ~~**Artifact upload**~~ *(done, unreleased: local disk or S3-compatible storage, and the deploy panel upload)*
-5. ~~**Board health checks**~~ *(done, unreleased: API, scheduler and Admin → Health checks)*
-6. ~~**Usage reports**~~ *(done, unreleased: Admin → Reports with CSV by target, tag, user; per-team views and charts still to do)*
-7. ~~**Teams / projects**~~ *(done, unreleased: teams, team-restricted boards, per-team report; per-team policy limits still to do)*
-8. **SSO**: OIDC (Azure AD/Entra ID, Google, Keycloak) and LDAP, alongside local accounts.
-9. **Recording console sessions for replay** *(searchable transcripts are done, unreleased: `targethub grep`; replay still to do)*
-10. ~~**Plugin interface**~~ *(done, unreleased: entry points or `TARGETHUB_PROVIDER_PLUGINS`; see developer guide)*
+- Reservations, future booking, policy limits, extension, reserve-by-tag, calendar and waitlist.
+- Local accounts with admin/user/viewer roles, refresh tokens and personal API tokens.
+- Responsive React UI, including detailed target tiles and direct reservation actions.
+- Browser serial console, buffering, downloadable transcripts and transcript search.
+- DD, HTTP and agent GPIO power providers.
+- Agent-backed serial, deployment and tunnel operations.
+- Linux/Raspberry Pi and Windows agent installers.
+- Firmware upload, local/S3-compatible storage and checksum-enforced deployment.
+- SSH, Telnet and OpenOCD/J-Link GDB tunnels.
+- Teams and team-restricted targets.
+- Board health checks, reports, audit, notifications and provider plugins.
+- One-command Windows server bootstrap, including Docker Desktop installation.
+- One-command Debian/Ubuntu/Raspberry Pi OS server bootstrap, including Docker Engine installation.
+- CI workflows and multi-architecture release workflow.
 
-Have a different priority? Open an issue describing the lab workflow it unblocks.
+## Verified manually
+
+- Windows server source build and startup.
+- PostgreSQL initialization and complete Alembic migration chain.
+- Healthy API and database containers.
+- Installer liveness/readiness checks.
+- Raspberry Pi 4 Debian 12 host prerequisites and GPIO environment.
+
+## Release-candidate priorities
+
+1. Enroll a real Raspberry Pi agent and verify online/offline/restart behavior.
+2. Validate RP2040-Zero USB-CDC serial console and transcript flow.
+3. Validate BeagleBone Black reservation and SSH/SFTP tunnel flow.
+4. Validate STM32F407 deployment and OpenOCD GDB tunnel using ST-Link.
+5. Validate Windows agent Python bootstrap, SYSTEM startup and COM-port access.
+6. Verify real DD and GPIO-relay power paths.
+7. Run clean backend, frontend, Docker, Windows and Playwright CI at the candidate commit.
+8. Verify backup, full restore, upgrade and rollback with representative data.
+9. Verify Windows and Linux reboot recovery.
+10. Fix remaining runtime warnings and produce approved internal release images.
+
+## Production-hardening backlog
+
+- Scheduled backups with retention and restore verification.
+- `targethub doctor` and redacted diagnostic bundles.
+- Internal signed image/package distribution.
+- Explicit support matrix and lifecycle policy.
+- Upgrade/rollback orchestration.
+- Disk, log, artifact and transcript retention safeguards.
+- Pre-logon unattended Windows runtime qualification.
+- Optional SSO through Microsoft Entra ID/OIDC and LDAP.
+- Timed serial-session replay.
+- Per-team reservation-policy limits and richer team analytics.
+
+See [Current project status](../project-status.md) and the [manual verification checklist](../MANUAL_VERIFICATION_CHECKLIST.md).
