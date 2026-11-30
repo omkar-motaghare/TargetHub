@@ -14,15 +14,18 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.db.models.invitation import UserInvitation
 from app.db.models.tokens import ApiToken, RefreshToken
 from app.db.models.user import KNOWN_ROLES, ROLE_ADMIN, User
 from app.repositories.user_repository import UserRepository
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{2,99}$")
 API_TOKEN_PREFIX = "thp_"
+INVITATION_TOKEN_PREFIX = "thi_"
 MAX_API_TOKENS_PER_USER = 20
 
 
@@ -43,6 +46,10 @@ def _as_utc(value: datetime | None) -> datetime | None:
 
 class AuthError(ValueError):
     """Authentication failed; message is safe to show to the caller."""
+
+
+class InvitationUnavailable(ValueError):
+    """The invitation cannot be accepted."""
 
 
 class AuthService:
@@ -123,7 +130,7 @@ class AuthService:
     def _get_by_username_ci(self, username: str) -> User | None:
         return self.repo.get_by_username_ci(username)
 
-    def create_user(
+    def _build_user(
         self,
         username: str,
         password: str,
@@ -136,7 +143,7 @@ class AuthService:
         if self._get_by_username_ci(username):
             raise ValueError("username already exists")
         self.validate_password(password, username)
-        user = User(
+        return User(
             username=username,
             password_hash=self._hash_password(password),
             roles=",".join(roles),
@@ -146,6 +153,16 @@ class AuthService:
             token_version=0,
             created_at=datetime.now(UTC),
         )
+
+    def create_user(
+        self,
+        username: str,
+        password: str,
+        roles: list[str] | None = None,
+        display_name: str | None = None,
+        email: str | None = None,
+    ) -> User:
+        user = self._build_user(username, password, roles, display_name, email)
         return self.repo.create(user)
 
     def list_users(self) -> list[User]:
@@ -234,6 +251,106 @@ class AuthService:
         if not self.can_bootstrap():
             raise ValueError("admin bootstrap has already been completed")
         return self.create_user(username, password, [ROLE_ADMIN])
+
+    # ---------------------------------------------------------------- invitations
+
+    def create_invitation(
+        self,
+        *,
+        created_by: str,
+        email: str,
+        role: str,
+        display_name: str | None,
+        expires_hours: int,
+    ) -> tuple[UserInvitation, str]:
+        normalized_roles = self._normalize_roles([role])
+        if len(normalized_roles) != 1:
+            raise ValueError("an invitation needs exactly one role")
+        normalized_email = email.strip().lower()
+        token = f"{INVITATION_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+        record = UserInvitation(
+            token_hash=self._digest(token),
+            role=normalized_roles[0],
+            email=normalized_email,
+            display_name=display_name.strip() if display_name else None,
+            created_by=created_by,
+            expires_at=datetime.now(UTC) + timedelta(hours=expires_hours),
+        )
+        self.db.add(record)
+        self.db.commit()
+        self.db.refresh(record)
+        return record, token
+
+    def list_invitations(self, *, offset: int = 0, limit: int = 100) -> list[UserInvitation]:
+        return list(
+            self.db.scalars(
+                select(UserInvitation)
+                .order_by(UserInvitation.created_at.desc())
+                .offset(offset)
+                .limit(limit)
+            ).all()
+        )
+
+    @staticmethod
+    def _invitation_is_available(record: UserInvitation | None) -> bool:
+        if record is None or record.used_at is not None or record.revoked_at is not None:
+            return False
+        expires_at = _as_utc(record.expires_at)
+        return expires_at is not None and expires_at > datetime.now(UTC)
+
+    def revoke_invitation(self, invitation_id: str) -> UserInvitation:
+        record = self.db.get(UserInvitation, invitation_id)
+        if record is None:
+            raise ValueError("invitation not found")
+        if record.used_at is not None:
+            raise ValueError("invitation has already been accepted")
+        if record.revoked_at is None:
+            record.revoked_at = datetime.now(UTC)
+            self.db.commit()
+            self.db.refresh(record)
+        return record
+
+    def inspect_invitation(self, token: str) -> UserInvitation:
+        record = self.db.scalar(
+            select(UserInvitation).where(UserInvitation.token_hash == self._digest(token))
+        )
+        if not self._invitation_is_available(record):
+            raise InvitationUnavailable("invitation not found or no longer available")
+        return record
+
+    def register_with_invitation(self, token: str, username: str, password: str) -> User:
+        record = self.inspect_invitation(token)
+        user = self._build_user(
+            username=username,
+            password=password,
+            roles=[record.role],
+            display_name=record.display_name,
+            email=record.email,
+        )
+        now = datetime.now(UTC)
+        claimed = self.db.execute(
+            update(UserInvitation)
+            .where(
+                UserInvitation.id == record.id,
+                UserInvitation.used_at.is_(None),
+                UserInvitation.revoked_at.is_(None),
+                UserInvitation.expires_at > now,
+            )
+            .values(used_at=now, updated_at=now)
+        ).rowcount
+        if claimed != 1:
+            self.db.rollback()
+            raise InvitationUnavailable("invitation has already been used, revoked or expired")
+        self.db.add(user)
+        try:
+            self.db.flush()
+            record.accepted_user_id = user.id
+            self.db.commit()
+            self.db.refresh(user)
+            return user
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ValueError("username already exists") from exc
 
     # ------------------------------------------------------------------ access tokens (JWT HS256)
 

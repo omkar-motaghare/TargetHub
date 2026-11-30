@@ -1,7 +1,12 @@
 # Using TargetHub
 
-This guide is for engineers who use the lab. Your administrator gives you a username, a temporary password
-and the TargetHub URL. After your first sign-in, change the password under **Account**.
+This guide is for engineers who use the lab. Your administrator either gives you an account directly or
+sends a one-time TargetHub invitation URL. There is no open public signup.
+
+If you receive an invitation, open it, check the locked e-mail, display name and role, then choose a
+username and password. A registration link works once and cannot be used after it is accepted, revoked or
+expired; ask the administrator for a new invitation if that happens. Accounts created directly by an admin
+have a temporary password that should be changed under **Account** after the first sign-in.
 
 ## Roles
 

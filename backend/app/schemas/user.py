@@ -89,6 +89,48 @@ class ApiTokenCreated(ApiTokenResponse):
     token: str = Field(description="Shown once; store it securely")
 
 
+class UserInvitationCreate(BaseModel):
+    email: str = Field(
+        min_length=3,
+        max_length=320,
+        pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+    )
+    display_name: str | None = Field(default=None, max_length=200)
+    role: str = "user"
+    expires_hours: int = Field(default=72, ge=1, le=720)
+
+
+class UserInvitationResponse(BaseModel):
+    id: str
+    email: str
+    display_name: str | None = None
+    role: str
+    created_by: str
+    created_at: datetime
+    expires_at: datetime
+    used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    status: str
+
+
+class UserInvitationCreated(UserInvitationResponse):
+    token: str = Field(description="Shown once; share it only with the intended recipient")
+    registration_url: str
+
+
+class UserInvitationPublic(BaseModel):
+    email: str
+    display_name: str | None = None
+    role: str
+    expires_at: datetime
+
+
+class InvitationRegistration(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    username: str = Field(min_length=3, max_length=100)
+    password: str = Field(min_length=8, max_length=256)
+
+
 class TokenData(BaseModel):
     username: str | None = None
     roles: list[str] = Field(default_factory=list)

@@ -19,6 +19,10 @@
 - Disabling a user, resetting their password or *sign out everywhere* revokes all their tokens immediately.
 - Personal API tokens (`thp_…`) are stored hashed, can expire, and are revocable; they carry the user's role.
 - The bootstrap token works only while no user exists.
+- Public account creation is invite-only. Invitation secrets use cryptographically secure random tokens and
+  only an HMAC-SHA256 digest is stored. The role, e-mail and display name are fixed by the invitation,
+  acceptance is protected by a conditional one-time database claim, and accepted/revoked/expired tokens
+  cannot be reused. Registration attempts are rate limited per client IP.
 - Non-admin API responses never include provider configuration, agent IDs or resource IDs.
 
 ## Deployment checklist
@@ -36,10 +40,15 @@
 
 ## Audit
 
-The activity log records sign-ins, user and role changes, token creation/revocation, target and capability
-changes, reservations (create, extend, release, force-release), sessions and hardware operations (serial
-reads/writes go to metrics and the transcript rather than one audit row per keystroke), webhook changes
-and console admin actions (`manage.*`). Retention is set in the reservation policy (365 days by default).
+The activity log records sign-ins, user and role changes, invitation creation/revocation/acceptance, token
+creation/revocation, target and capability changes, reservations (create, extend, release,
+force-release), sessions and hardware operations (serial reads/writes go to metrics and the transcript
+rather than one audit row per keystroke), webhook changes and console admin actions (`manage.*`).
+Retention is set in the reservation policy (365 days by default).
+
+Like login throttling, registration throttling is process-local. Deploy with the intended worker count
+or add a trusted reverse-proxy limit for stricter multi-worker enforcement. Forwarded client-address
+headers are deliberately not trusted by the application.
 
 ## Reporting a vulnerability
 

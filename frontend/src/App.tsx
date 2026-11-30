@@ -9,6 +9,7 @@ import Login from './pages/Login'
 import MyReservations from './pages/MyReservations'
 import Sessions from './pages/Sessions'
 import Setup from './pages/Setup'
+import Register from './pages/Register'
 import Targets from './pages/Targets'
 import { AuthProvider, useAuth } from './services/auth'
 
@@ -68,6 +69,7 @@ function AppFrame() {
         <Suspense fallback={<div className="card">Loading…</div>}>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
           <Route path="/setup" element={<Setup />} />
           <Route path="/change-password" element={<RequireAuth><ChangePassword /></RequireAuth>} />
           <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />

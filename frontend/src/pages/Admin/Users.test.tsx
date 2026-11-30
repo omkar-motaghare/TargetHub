@@ -1,0 +1,75 @@
+import React from 'react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import * as api from '../../services/api'
+import type { UserInvitation, UserInvitationCreated } from '../../services/types'
+import AdminUsers from './Users'
+
+vi.mock('../../services/api')
+vi.mock('../../services/auth', () => ({
+  useAuth: () => ({ user: { username: 'admin' } }),
+}))
+
+const invitation: UserInvitation = {
+  id: 'inv-1',
+  email: 'existing@example.com',
+  display_name: null,
+  role: 'user',
+  created_by: 'admin',
+  created_at: '2026-11-30T12:00:00Z',
+  expires_at: '2026-12-03T12:00:00Z',
+  used_at: null,
+  revoked_at: null,
+  status: 'active',
+}
+
+describe('Admin users invitations', () => {
+  beforeEach(() => {
+    vi.mocked(api.listUsers).mockResolvedValue([])
+    vi.mocked(api.listUserInvitations).mockResolvedValue([invitation])
+    vi.mocked(api.createUserInvitation).mockResolvedValue({
+      ...invitation,
+      id: 'inv-2',
+      email: 'new@example.com',
+      token: 'thi_secret',
+      registration_url: 'https://hub.example.com/app/register?token=thi_secret',
+    } satisfies UserInvitationCreated)
+    vi.mocked(api.revokeUserInvitation).mockResolvedValue(undefined)
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('creates and exposes a copyable invitation URL while preserving direct user creation', async () => {
+    render(<AdminUsers />)
+    expect(await screen.findByRole('heading', { name: 'Add a user' })).toBeInTheDocument()
+    const form = within(screen.getByRole('form', { name: 'invitation form' }))
+    fireEvent.change(form.getByLabelText('Email *'), { target: { value: 'new@example.com' } })
+    fireEvent.change(form.getByLabelText('Display name'), { target: { value: 'New Person' } })
+    fireEvent.click(form.getByRole('button', { name: 'Create invitation' }))
+
+    await waitFor(() =>
+      expect(api.createUserInvitation).toHaveBeenCalledWith({
+        email: 'new@example.com',
+        display_name: 'New Person',
+        role: 'user',
+        expires_hours: 72,
+      }),
+    )
+    expect(await screen.findByLabelText('One-time invitation URL')).toHaveValue(
+      'https://hub.example.com/app/register?token=thi_secret',
+    )
+    expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument()
+  })
+
+  it('lists and revokes active invitations', async () => {
+    render(<AdminUsers />)
+    const table = within(await screen.findByRole('table', { name: 'invitations' }))
+    expect(table.getByText('existing@example.com')).toBeInTheDocument()
+    fireEvent.click(table.getByRole('button', { name: 'Revoke' }))
+    await waitFor(() => expect(api.revokeUserInvitation).toHaveBeenCalledWith('inv-1'))
+  })
+})

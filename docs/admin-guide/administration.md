@@ -14,7 +14,15 @@ installing, upgrading or changing `.env`.
 
 ## Users and roles
 
-**Admin → Users** creates accounts (username, display name, e-mail, role, temporary password).
+**Admin → Users** supports both direct account creation (username, display name, e-mail, role and a
+temporary password) and invite-only self-registration. Direct creation remains available for break-glass
+or tightly managed onboarding.
+
+For an invitation, enter the recipient's e-mail, optional display name, role and lifetime. TargetHub
+shows a one-time registration URL. Copy and share that URL only with the intended recipient; the raw
+invitation token is never listed again. The recipient chooses a username and password, while the e-mail,
+display name and role remain fixed by the invitation. Invitations are listed with active, accepted,
+revoked or expired status and active invitations can be revoked.
 
 | Role | Typical use |
 | --- | --- |
@@ -26,7 +34,12 @@ installing, upgrading or changing `.env`.
   (access and refresh tokens and API tokens stop working) and their history stays intact.
 - **Reset password** sets a new temporary password and signs the user out everywhere.
 - Login, password change and bootstrap are rate limited per IP (`AUTH_MAX_FAILURES`,
-  `AUTH_FAILURE_WINDOW_SECONDS`).
+  `AUTH_FAILURE_WINDOW_SECONDS`). Invitation registration attempts are also rate limited
+  (`REGISTRATION_MAX_ATTEMPTS`, `REGISTRATION_WINDOW_SECONDS`).
+
+There is intentionally no open public signup endpoint. Invitation creation, listing and revocation are
+admin-only; accepting a valid invitation is the only public account-creation path. Invitation creation,
+revocation and acceptance are recorded in the activity log.
 
 ### Recovering access
 

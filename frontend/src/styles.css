@@ -250,6 +250,23 @@ a {
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.definition-list {
+	display: grid;
+	grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
+	gap: 0.5rem 1rem;
+	margin: 1rem 0;
+}
+
+.definition-list dt {
+	color: var(--muted);
+	font-weight: 600;
+}
+
+.definition-list dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
 .list {
 	display: flex;
 	flex-direction: column;

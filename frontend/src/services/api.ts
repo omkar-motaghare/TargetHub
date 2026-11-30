@@ -18,6 +18,9 @@ import type {
   TargetUpdateInput,
   TokenPair,
   UserAdmin,
+  UserInvitation,
+  UserInvitationCreated,
+  UserInvitationPublic,
   UserProfile,
   WaitlistEntry,
   Webhook,
@@ -309,6 +312,25 @@ export const updateUser = (
 ) => request<UserAdmin>(`/auth/users/${userId}`, put(input), 'Failed to update user')
 export const deleteUser = (userId: number) =>
   request<void>(`/auth/users/${userId}`, { method: 'DELETE' }, 'Failed to delete user')
+
+export const inspectInvitation = (token: string) =>
+  request<UserInvitationPublic>(
+    withQuery('/auth/invitations/inspect', { token }),
+    {},
+    'Invitation not found or expired',
+  )
+export const registerWithInvitation = (input: { token: string; username: string; password: string }) =>
+  request<UserAdmin>('/auth/register', json(input), 'Failed to create account from invitation')
+export const listUserInvitations = () =>
+  request<UserInvitation[]>('/auth/invitations', {}, 'Failed to list invitations')
+export const createUserInvitation = (input: {
+  email: string
+  display_name?: string | null
+  role: string
+  expires_hours: number
+}) => request<UserInvitationCreated>('/auth/invitations', json(input), 'Failed to create invitation')
+export const revokeUserInvitation = (invitationId: string) =>
+  request<void>(`/auth/invitations/${invitationId}`, { method: 'DELETE' }, 'Failed to revoke invitation')
 
 export const listApiTokens = () => request<ApiToken[]>('/auth/api-tokens', {}, 'Failed to list API tokens')
 export const createApiToken = (name: string, expires_days?: number | null) =>

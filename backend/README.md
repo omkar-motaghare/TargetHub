@@ -30,7 +30,10 @@ backend/.venv/bin/python -m compileall -q backend/app
 
 ## First administrator
 
-There is no public self-registration. A fresh installation generates `ADMIN_BOOTSTRAP_TOKEN`; the browser calls the one-time bootstrap endpoint to create the first administrator. Bootstrap returns `409` after any user exists.
+There is no open public signup. A fresh installation generates `ADMIN_BOOTSTRAP_TOKEN`; the browser calls
+the one-time bootstrap endpoint to create the first administrator. Bootstrap returns `409` after any user
+exists. Administrators can then create accounts directly or issue one-time invitations. Invitation
+registration fixes the invited e-mail, display name and role and is rate limited.
 
 ## Database lifecycle
 

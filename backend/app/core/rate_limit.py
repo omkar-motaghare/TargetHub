@@ -43,6 +43,7 @@ class FailureLimiter:
 
 
 auth_limiter = FailureLimiter()
+registration_limiter = FailureLimiter()
 IP_LIMIT_MULTIPLIER = 4
 
 
@@ -73,3 +74,18 @@ def record_auth_failure(client_ip: str | None, username: str) -> None:
 
 def record_auth_success(client_ip: str | None, username: str) -> None:
     auth_limiter.reset(auth_keys(client_ip, username)[0])
+
+
+def enforce_registration_limit(client_ip: str | None, max_attempts: int, window_seconds: int) -> None:
+    key = f"registration:{client_ip or 'unknown'}"
+    wait = registration_limiter.retry_after(key, max_attempts, window_seconds)
+    if wait:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many registration attempts; try again later",
+            headers={"Retry-After": str(wait)},
+        )
+
+
+def record_registration_attempt(client_ip: str | None) -> None:
+    registration_limiter.record_failure(f"registration:{client_ip or 'unknown'}")

@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clearAuthToken, getAuthToken, listTargets, login, setTokens, setUnauthorizedHandler } from './api'
+import {
+  clearAuthToken,
+  getAuthToken,
+  inspectInvitation,
+  listTargets,
+  login,
+  registerWithInvitation,
+  setTokens,
+  setUnauthorizedHandler,
+} from './api'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -25,6 +34,27 @@ describe('login', () => {
     )
     const request = fetchMock.mock.calls[0][1] as RequestInit
     expect((request.body as URLSearchParams).get('username')).toBe('admin')
+  })
+})
+
+describe('invitations', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('inspects and accepts an invite through public endpoints', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ email: 'alice@example.com', role: 'user', expires_at: 'later' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 2, username: 'alice', roles: ['user'], created_at: null }, 201))
+
+    await inspectInvitation('thi_raw')
+    await registerWithInvitation({ token: 'thi_raw', username: 'alice', password: 'strongpass123' })
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/auth/invitations/inspect?token=thi_raw')
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/auth/register')
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      token: 'thi_raw',
+      username: 'alice',
+      password: 'strongpass123',
+    })
   })
 })
 

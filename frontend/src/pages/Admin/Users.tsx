@@ -1,8 +1,16 @@
 import React, { useEffect, useState } from 'react'
 
-import { createUser, deleteUser, listUsers, updateUser } from '../../services/api'
+import {
+  createUser,
+  createUserInvitation,
+  deleteUser,
+  listUserInvitations,
+  listUsers,
+  revokeUserInvitation,
+  updateUser,
+} from '../../services/api'
 import { useAuth } from '../../services/auth'
-import { ROLES, type UserAdmin, type UserRole } from '../../services/types'
+import { ROLES, type UserAdmin, type UserInvitation, type UserInvitationCreated, type UserRole } from '../../services/types'
 import { errorMessage, relativeTime } from '../../utils/ui'
 
 const ROLE_HELP: Record<UserRole, string> = {
@@ -20,16 +28,26 @@ function primaryRole(user: UserAdmin): UserRole {
 export default function AdminUsers() {
   const auth = useAuth()
   const [users, setUsers] = useState<UserAdmin[]>([])
+  const [invitations, setInvitations] = useState<UserInvitation[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
   const [draft, setDraft] = useState({ username: '', display_name: '', email: '', password: '', role: 'user' as UserRole })
+  const [inviteDraft, setInviteDraft] = useState({
+    email: '',
+    display_name: '',
+    role: 'user' as UserRole,
+    expires_hours: 72,
+  })
+  const [createdInvite, setCreatedInvite] = useState<UserInvitationCreated | null>(null)
   const [resets, setResets] = useState<Record<number, string>>({})
 
   async function load(): Promise<void> {
     setLoading(true)
     try {
-      setUsers(await listUsers())
+      const [userList, invitationList] = await Promise.all([listUsers(), listUserInvitations()])
+      setUsers(userList)
+      setInvitations(invitationList)
     } catch (error) {
       setMessage({ kind: 'error', text: errorMessage(error) })
     } finally {
@@ -71,6 +89,38 @@ export default function AdminUsers() {
     setDraft({ username: '', display_name: '', email: '', password: '', role: 'user' })
   }
 
+  async function invite(event: React.FormEvent): Promise<void> {
+    event.preventDefault()
+    setBusy(true)
+    setMessage(null)
+    try {
+      const result = await createUserInvitation({
+        email: inviteDraft.email.trim(),
+        display_name: inviteDraft.display_name.trim() || null,
+        role: inviteDraft.role,
+        expires_hours: inviteDraft.expires_hours,
+      })
+      setCreatedInvite(result)
+      setInviteDraft({ email: '', display_name: '', role: 'user', expires_hours: 72 })
+      setMessage({ kind: 'info', text: `Invitation created for ${result.email}. Copy the one-time URL below.` })
+      await load()
+    } catch (error) {
+      setMessage({ kind: 'error', text: errorMessage(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyInvitationUrl(): Promise<void> {
+    if (!createdInvite) return
+    try {
+      await navigator.clipboard.writeText(createdInvite.registration_url)
+      setMessage({ kind: 'info', text: 'Invitation URL copied.' })
+    } catch (error) {
+      setMessage({ kind: 'error', text: `Could not copy automatically: ${errorMessage(error)}` })
+    }
+  }
+
   return (
     <div className="grid" style={{ gap: '1rem' }}>
       {message && <div className={`feedback ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
@@ -96,6 +146,82 @@ export default function AdminUsers() {
             <button className="button" type="submit" disabled={busy}>Create user</button>
           </div>
         </form>
+      </section>
+
+      <section className="card">
+        <h3 style={{ marginTop: 0 }}>Invite a user</h3>
+        <p className="muted">
+          The recipient chooses a username and password. Email, display name and role are fixed by this invitation.
+        </p>
+        <form onSubmit={(event) => void invite(event)} className="grid three" aria-label="invitation form">
+          <label><span className="muted">Email *</span>
+            <input className="input" type="email" value={inviteDraft.email} required maxLength={320}
+              onChange={(e) => setInviteDraft({ ...inviteDraft, email: e.target.value })} /></label>
+          <label><span className="muted">Display name</span>
+            <input className="input" value={inviteDraft.display_name} maxLength={200}
+              onChange={(e) => setInviteDraft({ ...inviteDraft, display_name: e.target.value })} /></label>
+          <label><span className="muted">Role</span>
+            <select className="select" value={inviteDraft.role}
+              onChange={(e) => setInviteDraft({ ...inviteDraft, role: e.target.value as UserRole })}>
+              {ROLES.map((role) => <option key={role} value={role}>{role} — {ROLE_HELP[role]}</option>)}
+            </select></label>
+          <label><span className="muted">Expires after</span>
+            <select className="select" value={inviteDraft.expires_hours}
+              onChange={(e) => setInviteDraft({ ...inviteDraft, expires_hours: Number(e.target.value) })}>
+              <option value={24}>24 hours</option>
+              <option value={72}>3 days</option>
+              <option value={168}>7 days</option>
+              <option value={336}>14 days</option>
+            </select></label>
+          <div style={{ display: 'flex', alignItems: 'end' }}>
+            <button className="button" type="submit" disabled={busy}>Create invitation</button>
+          </div>
+        </form>
+        {createdInvite && (
+          <div className="inline-note" style={{ marginTop: '1rem' }}>
+            <label><span className="muted">One-time invitation URL</span>
+              <input className="input" readOnly value={createdInvite.registration_url}
+                aria-label="One-time invitation URL" /></label>
+            <button className="button ghost" type="button" onClick={() => void copyInvitationUrl()}>Copy URL</button>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="page-head">
+          <h3 style={{ margin: 0 }}>Invitations ({invitations.length})</h3>
+          <button className="button ghost" onClick={() => void load()} disabled={loading || busy}>
+            {loading ? 'Loading…' : 'Refresh'}
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table className="table" aria-label="invitations">
+            <thead><tr><th>Recipient</th><th>Role</th><th>Status</th><th>Expires</th><th>Created by</th><th /></tr></thead>
+            <tbody>
+              {invitations.map((invitation) => (
+                <tr key={invitation.id}>
+                  <td><strong>{invitation.email}</strong>
+                    {invitation.display_name && <div className="muted small">{invitation.display_name}</div>}</td>
+                  <td>{invitation.role}</td>
+                  <td>{invitation.status}</td>
+                  <td>{new Date(invitation.expires_at).toLocaleString()}</td>
+                  <td>{invitation.created_by}</td>
+                  <td>
+                    <button className="button ghost" type="button"
+                      disabled={busy || invitation.status !== 'active'}
+                      onClick={() => void act(
+                        () => revokeUserInvitation(invitation.id),
+                        `Invitation for ${invitation.email} revoked.`,
+                      )}>
+                      Revoke
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {invitations.length === 0 && <tr><td colSpan={6} className="muted">No invitations yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section className="card">

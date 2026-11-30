@@ -1,13 +1,21 @@
 import hmac
+from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, get_db, is_admin_user, require_role
 from app.core.config import settings
-from app.core.rate_limit import enforce_auth_limit, record_auth_failure, record_auth_success
+from app.core.rate_limit import (
+    enforce_auth_limit,
+    enforce_registration_limit,
+    record_auth_failure,
+    record_auth_success,
+    record_registration_attempt,
+)
 from app.repositories.audit_repository import AuditRepository
 from app.schemas.user import (
     AdminBootstrapRequest,
@@ -15,14 +23,19 @@ from app.schemas.user import (
     ApiTokenCreated,
     ApiTokenResponse,
     ChangePasswordRequest,
+    InvitationRegistration,
     RefreshRequest,
     Token,
     UserCreate,
+    UserInvitationCreate,
+    UserInvitationCreated,
+    UserInvitationPublic,
+    UserInvitationResponse,
     UserResponse,
     UserUpdate,
 )
 from app.services.audit_service import AuditService
-from app.services.auth_service import AuthError, AuthService
+from app.services.auth_service import AuthError, AuthService, InvitationUnavailable
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -40,6 +53,29 @@ Audit = Annotated[AuditService, Depends(get_audit)]
 
 def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
+
+
+def _invitation_status(record) -> str:
+    if record.used_at is not None:
+        return "accepted"
+    if record.revoked_at is not None:
+        return "revoked"
+    return "active" if record.expires_at > datetime.now(UTC) else "expired"
+
+
+def _invitation_response(record) -> UserInvitationResponse:
+    return UserInvitationResponse(
+        id=record.id,
+        email=record.email,
+        display_name=record.display_name,
+        role=record.role,
+        created_by=record.created_by,
+        created_at=record.created_at,
+        expires_at=record.expires_at,
+        used_at=record.used_at,
+        revoked_at=record.revoked_at,
+        status=_invitation_status(record),
+    )
 
 
 @router.get("/setup-status")
@@ -149,6 +185,119 @@ def bootstrap_admin(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     audit.record(action="auth.bootstrap", user_id=user.username)
+    return UserResponse.of(user)
+
+
+# ------------------------------------------------------------------ invitations
+
+
+@router.get("/invitations/inspect", response_model=UserInvitationPublic)
+def inspect_invitation(
+    token: Annotated[str, Query(min_length=20, max_length=200)],
+    auth: AuthService = Depends(get_auth_service),
+):
+    """Inspect a high-entropy invitation token without creating an account."""
+    try:
+        record = auth.inspect_invitation(token)
+    except InvitationUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return UserInvitationPublic(
+        email=record.email,
+        display_name=record.display_name,
+        role=record.role,
+        expires_at=record.expires_at,
+    )
+
+
+@router.post("/invitations", response_model=UserInvitationCreated, status_code=201)
+def create_invitation(
+    request: UserInvitationCreate,
+    audit: Audit,
+    auth: AuthService = Depends(get_auth_service),
+    admin=Depends(require_role("admin")),
+):
+    try:
+        record, token = auth.create_invitation(
+            created_by=admin.username,
+            email=request.email,
+            role=request.role,
+            display_name=request.display_name,
+            expires_hours=request.expires_hours,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    base_response = _invitation_response(record)
+    registration_url = (
+        f"{settings.targethub_public_url.rstrip('/')}/app/register?token={quote(token, safe='')}"
+    )
+    audit.record(
+        action="user_invitation.create",
+        user_id=admin.username,
+        detail=f"{record.email} role={record.role} invitation={record.id}",
+    )
+    return UserInvitationCreated(
+        **base_response.model_dump(),
+        token=token,
+        registration_url=registration_url,
+    )
+
+
+@router.get("/invitations", response_model=list[UserInvitationResponse])
+def list_invitations(
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    auth: AuthService = Depends(get_auth_service),
+    _admin=Depends(require_role("admin")),
+):
+    return [_invitation_response(record) for record in auth.list_invitations(offset=offset, limit=limit)]
+
+
+@router.delete("/invitations/{invitation_id}", status_code=204)
+def revoke_invitation(
+    invitation_id: str,
+    audit: Audit,
+    auth: AuthService = Depends(get_auth_service),
+    admin=Depends(require_role("admin")),
+):
+    try:
+        record = auth.revoke_invitation(invitation_id)
+    except ValueError as exc:
+        if str(exc) == "invitation not found":
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.record(
+        action="user_invitation.revoke",
+        user_id=admin.username,
+        detail=f"{record.email} invitation={record.id}",
+    )
+
+
+@router.post("/register", response_model=UserResponse, status_code=201)
+def register_with_invitation(
+    http_request: Request,
+    request: InvitationRegistration,
+    audit: Audit,
+    auth: AuthService = Depends(get_auth_service),
+):
+    """Create one account from a valid, unexpired invitation."""
+    client_ip = _client_ip(http_request)
+    enforce_registration_limit(
+        client_ip,
+        settings.registration_max_attempts,
+        settings.registration_window_seconds,
+    )
+    record_registration_attempt(client_ip)
+    try:
+        user = auth.register_with_invitation(request.token, request.username, request.password)
+    except InvitationUnavailable as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit.record(
+        action="user_invitation.accept",
+        user_id=user.username,
+        detail=f"{user.email} role={user.roles} from {client_ip}",
+    )
     return UserResponse.of(user)
 
 

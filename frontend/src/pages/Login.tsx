@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import ChangePasswordForm from '../components/ChangePasswordForm'
 import { ApiError, getSetupStatus } from '../services/api'
@@ -105,6 +105,9 @@ export default function Login() {
           <p className="muted small">
             Forgot your password or locked out? Ask a TargetHub administrator to reset it. Accounts are managed in
             Admin → Users.
+          </p>
+          <p className="muted small">
+            Have an invitation? <Link to="/register">Create your account</Link>.
           </p>
         </>
       ) : (

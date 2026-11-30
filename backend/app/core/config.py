@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     # Failed logins / password changes allowed per client IP + username within the window.
     auth_max_failures: int = 5
     auth_failure_window_seconds: int = 300
+    registration_max_attempts: int = 10
+    registration_window_seconds: int = 300
 
     @model_validator(mode="after")
     def check_artifact_storage(self) -> "Settings":

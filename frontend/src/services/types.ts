@@ -32,6 +32,26 @@ export type ApiToken = {
   token?: string
 }
 
+export type UserInvitation = {
+  id: string
+  email: string
+  display_name: string | null
+  role: UserRole
+  created_by: string
+  created_at: string
+  expires_at: string
+  used_at: string | null
+  revoked_at: string | null
+  status: 'active' | 'accepted' | 'revoked' | 'expired'
+}
+
+export type UserInvitationCreated = UserInvitation & {
+  token: string
+  registration_url: string
+}
+
+export type UserInvitationPublic = Pick<UserInvitation, 'email' | 'display_name' | 'role' | 'expires_at'>
+
 export type CapabilityType =
   | 'serial'
   | 'network'

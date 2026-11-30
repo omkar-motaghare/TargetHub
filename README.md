@@ -25,7 +25,7 @@ TargetHub is an internal embedded-lab orchestration platform for sharing physica
 | Firmware | Upload or URL-based artifacts, SHA-256 verification, local or S3-compatible storage, agent-side flashing commands |
 | Network/debug | Session-bound SSH, Telnet and GDB tunnels; optional OpenOCD/J-Link helper startup |
 | Agents | Linux, Raspberry Pi and Windows agents with outbound-only communication |
-| Administration | Admin/user/viewer roles, teams, audit, health checks, notifications, reports and API tokens |
+| Administration | Admin/user/viewer roles, invite-only self-registration, teams, audit, health checks, notifications, reports and API tokens |
 | Automation | REST API, Python SDK/CLI, VS Code extension and CI/HIL workflows |
 
 The Python CLI and VS Code extension cover the production user workflow: reservations/waitlist,
@@ -88,6 +88,8 @@ curl http://<scrubbed-url-domain>/health/ready
 ```
 
 Use the bootstrap token printed by the installer to create the first administrator. Never share `.env` or enrollment tokens.
+Afterwards, administrators can create users directly or issue expiring, one-time invitation links; there
+is no open public signup.
 
 ## Agents and targets
 

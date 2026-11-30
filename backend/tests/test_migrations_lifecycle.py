@@ -10,6 +10,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 
+from app.db.models.invitation import UserInvitation
 from app.db.models.user import User
 from app.models.agent import Agent, AgentResource
 from app.models.agent_operation import AgentOperation
@@ -25,7 +26,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-EXPECTED_HEAD = "20261125_01"
+EXPECTED_HEAD = "20261130_01"
 
 
 def _alembic_head() -> str:
@@ -80,6 +81,7 @@ def test_migrations_apply_to_empty_database_and_reach_head(tmp_path: Path):
         "agent_enrollments",
         "agent_operations",
         "users",
+        "user_invitations",
         "audit_logs",
         "alembic_version",
     }
@@ -173,8 +175,16 @@ def test_representative_records_can_be_created_after_migrations(tmp_path: Path):
             success=True,
             detail="ok",
         )
+        invitation = UserInvitation(
+            token_hash="a" * 64,
+            role="user",
+            email="invitee@example.com",
+            display_name="Invited User",
+            created_by=user.username,
+            expires_at=now + timedelta(days=3),
+        )
 
-        db.add_all([capability, reservation, session, operation, audit])
+        db.add_all([capability, reservation, session, operation, audit, invitation])
         db.commit()
 
     with Session(engine) as db:
@@ -187,6 +197,7 @@ def test_representative_records_can_be_created_after_migrations(tmp_path: Path):
         assert db.query(TargetSession).count() == 1
         assert db.query(AgentOperation).count() == 1
         assert db.query(AuditLog).count() == 1
+        assert db.query(UserInvitation).count() == 1
 
 
 def test_upgrade_from_existing_branch_revision_to_head(tmp_path: Path):
