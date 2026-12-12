@@ -6,7 +6,7 @@ on the WebSocket console, runs a command, power-resets it and checks the reboot
 and the stored transcript. Exit code 0 means every step passed.
 
   pip install httpx websockets      # or run with the backend virtualenv
-  python tools/verify_demo_lab.py --hub http://localhost:8000 --admin admin --password '...'
+  python tools/verify_demo_lab.py --hub http://localhost:28765 --admin admin --password '...'
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from websockets.sync.client import connect
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--hub", default="http://localhost:8000")
+    parser.add_argument("--hub", default="http://localhost:28765")
     parser.add_argument("--admin", default="admin")
     parser.add_argument("--password", required=True)
     args = parser.parse_args()

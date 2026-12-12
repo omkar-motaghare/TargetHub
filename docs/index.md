@@ -25,4 +25,5 @@ TargetHub lets an embedded team reserve and safely use shared physical or IP-acc
 - **IP-only enforced target:** a gateway agent on the target network provides a reservation-bound SSH/Telnet tunnel.
 - **Debug target:** an agent starts OpenOCD or J-Link GDB Server and forwards the session-bound GDB port.
 
-The default internal deployment uses the server IPv4 address and TCP port 8000. Keep it on a trusted organizational LAN/VPN and do not expose it publicly.
+The default internal deployment uses the server IPv4 address and TCP port 28765. Keep it on a trusted
+organizational LAN/VPN and do not expose it publicly. The container-internal API port remains 8000.

@@ -71,7 +71,7 @@ docker compose up --build -d
 Open Swagger:
 
 ```text
-http://localhost:8000/docs
+http://localhost:28765/docs
 ```
 
 Create a target with an enabled `serial` capability, create a current reservation for `developer`, then create a session using that reservation and `capability_type: serial`.

@@ -47,7 +47,11 @@ TargetHub server (Windows or Linux)
           +--> optional agents near hardware
 ```
 
-The current standard internal deployment is `http://<server-ip>:8000` on a trusted organizational LAN or VPN. Do not expose this port to the public internet. HTTPS remains available as an optional reverse-proxy deployment for environments that have certificates and DNS.
+The current standard internal deployment is `http://<server-ip>:28765` on a trusted organizational LAN or
+VPN. Port 28765 is the stable installer default; deployments may override it with `--port`/`-Port`. The API
+container still listens internally on port 8000. Do not expose the published host port to the public
+internet. HTTPS remains available as an optional reverse-proxy deployment for environments that have
+certificates and DNS.
 
 ## One-command server installation
 
@@ -78,13 +82,13 @@ The installer installs Docker Engine/Compose and required host packages when abs
 ### Verify
 
 ```text
-http://<server-ip>:8000/app
+http://<server-ip>:28765/app
 ```
 
 ```bash
 docker compose ps
-curl http://<server-ip>:8000/health/live
-curl http://<server-ip>:8000/health/ready
+curl http://<server-ip>:28765/health/live
+curl http://<server-ip>:28765/health/ready
 ```
 
 Use the bootstrap token printed by the installer to create the first administrator. Never share `.env` or enrollment tokens.

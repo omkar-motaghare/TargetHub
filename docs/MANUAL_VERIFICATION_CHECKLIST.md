@@ -12,7 +12,7 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Clean Ubuntu 22.04 and 24.04 installations succeed.
 - [ ] Linux reboot restores Docker and TargetHub automatically.
 - [ ] Fresh first-admin bootstrap works and the token cannot create another first user.
-- [ ] Other machines on the trusted LAN can open `http://<server-ip>:8000/app`.
+- [ ] Other machines on the trusted LAN can open `http://<server-ip>:28765/app`.
 - [ ] `.env` ACL/mode prevents ordinary users from reading secrets.
 - [x] 0.1.0 PostgreSQL backup restores into an isolated 0.2.0 database with all 3 users preserved;
       migration and readiness checks pass. The latest production migration is `20261130_01`.

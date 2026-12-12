@@ -652,9 +652,9 @@ Add a disposable deployment smoke test. Do not silently overwrite an existing da
 ```bash
 docker compose config
 docker compose up -d --build
-curl -fsS http://localhost:8000/health
-curl -fsS http://localhost:8000/health/ready
-curl -fsS http://localhost:8000/
+curl -fsS http://localhost:28765/health
+curl -fsS http://localhost:28765/health/ready
+curl -fsS http://localhost:28765/
 docker compose down
 ```
 

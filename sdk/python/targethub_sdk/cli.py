@@ -28,7 +28,7 @@ CONSOLE_ESCAPE = "\x1d"  # Ctrl+]
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="targethub", description="TargetHub lab client")
-    parser.add_argument("--url", default=os.environ.get("TARGETHUB_URL", "http://127.0.0.1:8000"))
+    parser.add_argument("--url", default=os.environ.get("TARGETHUB_URL", "http://127.0.0.1:28765"))
     parser.add_argument("--ca-bundle", default=os.environ.get("TARGETHUB_CA_BUNDLE"))
     sub = parser.add_subparsers(dest="command", required=True)
 

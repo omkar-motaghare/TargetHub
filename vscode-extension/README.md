@@ -20,7 +20,7 @@ artifacts and deployments, TCP tunnels, transcript search, teams and usage repor
 | `TargetHub: Show Teams` | show the signed-in user's teams |
 | `TargetHub: Show Usage Report` | show a lab usage report (admin) |
 
-Set `targethub.url` (default `http://127.0.0.1:8000`; use `https://` in production).
+Set `targethub.url` (default `http://127.0.0.1:28765`; use `https://` in production).
 The extension can also create the matching active session from one of your reservations.
 It never stores passwords. Tokens created by VS Code are tracked and revoked on sign-out;
 manually entered personal tokens are forgotten locally.

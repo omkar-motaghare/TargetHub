@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
     [string]$Project = 'targethub',
-    [int]$Port = 8000,
+    [int]$Port = 28765,
     [string]$Bind = '127.0.0.1',
     [string]$Domain = '',
     [string]$Url = '',

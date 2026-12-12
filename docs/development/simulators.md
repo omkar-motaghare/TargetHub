@@ -27,7 +27,7 @@ Only standard-library Python is needed for the simulators and the demo lab. `ver
 2. Run the demo lab on any machine that can reach the server:
 
    ```bash
-   python tools/demo_lab.py --hub http://localhost:8000 --admin admin --password '<admin password>'
+   python tools/demo_lab.py --hub http://localhost:28765 --admin admin --password '<admin password>'
    # fresh server without users: add --bootstrap-token <ADMIN_BOOTSTRAP_TOKEN>
    # server in Docker on this machine: add --dd-url-for-hub http://host.docker.internal:5003
    #   (Linux Docker: use the host's LAN IP, or run the server with --add-host)
@@ -41,7 +41,7 @@ Only standard-library Python is needed for the simulators and the demo lab. `ver
 4. Optionally verify everything automatically:
 
    ```bash
-   backend/.venv/bin/python tools/verify_demo_lab.py --hub http://localhost:8000 --admin admin --password '…'
+   backend/.venv/bin/python tools/verify_demo_lab.py --hub http://localhost:28765 --admin admin --password '…'
    ```
 
    It reserves the board, powers it on through DD, waits for the boot banner on the WebSocket console,

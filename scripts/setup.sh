@@ -7,7 +7,7 @@
 #   --admin-user NAME   username of the first admin (default: admin); prompted if not given
 #   --no-admin          skip creating the admin (you can do it later in the browser)
 #   Any other option is passed to scripts/install.sh, for example:
-#   --port 8080   --url http://lab-server.local:8080   --domain hub.example.com   --image REF
+#   --port 28765  --url http://lab-server.local:28765  --domain hub.example.com   --image REF
 #
 # The admin password is read from the TARGETHUB_ADMIN_PASSWORD environment variable if set, otherwise
 # prompted for (hidden). It is never written to disk or printed.
@@ -52,7 +52,7 @@ step "Installing and starting TargetHub (the first build takes a few minutes)"
 env_value() { { grep -E "^$1=" .env || true; } | tail -n1 | cut -d= -f2-; }
 PUBLIC_URL="$(env_value TARGETHUB_PUBLIC_URL)"
 PORT="$(env_value TARGETHUB_PORT)"
-LOCAL_URL="http://127.0.0.1:${PORT:-8000}"
+LOCAL_URL="http://127.0.0.1:${PORT:-28765}"
 
 api_call() {
   method="$1"

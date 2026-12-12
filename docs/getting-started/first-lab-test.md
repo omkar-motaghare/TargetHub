@@ -1,14 +1,15 @@
 # First-time lab test
 
 This walkthrough is for a new tester with no TargetHub experience. It uses the current lab instance at
-`http://192.168.3.100:8000`. Substitute your server address if you are testing another installation.
+`http://10.91.123.145:28765`. The Pi-side Agent URL is `http://192.168.3.100:28765`.
+Substitute your server address if you are testing another installation.
 
 ## 1. Confirm that the server is reachable
 
 From a computer on the lab network:
 
 ```text
-http://192.168.3.100:8000/app
+http://10.91.123.145:28765/app
 ```
 
 If the page does not load, run these commands on the TargetHub server:
@@ -16,8 +17,8 @@ If the page does not load, run these commands on the TargetHub server:
 ```bash
 cd /home/omkar_motaghare/TargetHub
 docker compose ps
-curl http://192.168.3.100:8000/health/live
-curl http://192.168.3.100:8000/health/ready
+curl http://10.91.123.145:28765/health/live
+curl http://10.91.123.145:28765/health/ready
 ```
 
 Expected:
@@ -26,7 +27,7 @@ Expected:
 - `/health/live` returns `{"status":"ok"}`;
 - `/health/ready` returns `{"status":"ready","database":"ok"}`.
 
-Do not use `http://localhost:8000` from another computer. `localhost` always means that other
+Do not use `http://localhost:28765` from another computer. `localhost` always means that other
 computer, not the TargetHub server.
 
 ## 2. Sign in as an administrator
@@ -170,7 +171,7 @@ On the tester's computer:
 
 ```bash
 python3 -m pip install --user "targethub-sdk[console] @ git+https://github.com/omkar-motaghare/TargetHub#subdirectory=sdk/python"
-export TARGETHUB_URL=http://192.168.3.100:8000
+export TARGETHUB_URL=http://10.91.123.145:28765
 targethub login --username <tester-username>
 ```
 

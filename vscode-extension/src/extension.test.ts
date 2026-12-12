@@ -172,7 +172,7 @@ it('wires the close-session command to the client handler', async () => {
   activate(context as never)
   state.picks.push({ label: 'serial: t1', description: 's1', id: 's1' })
   await state.commands.get('targethub.closeSession')?.()
-  expect(requests).toContain('POST http://127.0.0.1:8000/api/v1/sessions/s1/close')
+  expect(requests).toContain('POST http://127.0.0.1:28765/api/v1/sessions/s1/close')
   expect(state.information).toContain('TargetHub: closed serial: t1')
 })
 

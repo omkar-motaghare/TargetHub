@@ -4,7 +4,7 @@ Use this checklist against the React frontend at http://localhost:5173.
 
 Prerequisites:
 
-1. Backend API running at http://localhost:8000.
+1. Backend API running at http://localhost:28765.
 2. React frontend running via `npm run dev` in `frontend/`.
 3. Admin user available.
 

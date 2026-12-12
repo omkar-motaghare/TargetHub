@@ -94,7 +94,7 @@
       "properties": {
         "targethub.url": {
           "type": "string",
-          "default": "http://127.0.0.1:8000",
+          "default": "http://127.0.0.1:28765",
           "description": "Base URL of the TargetHub server (use https:// in production)."
         }
       }
