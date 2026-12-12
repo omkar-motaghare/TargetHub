@@ -1,9 +1,9 @@
 # First-time lab test
 
 This walkthrough is for a new tester with no TargetHub experience. The current corporate-network
-browser URL is `http://targethub.10-91-123-145.nip.io`; it uses the standard HTTP port so corporate
-proxy/firewall policies do not block the nonstandard port. Direct lab access remains available at
-`http://10.91.123.145:28765`. The Pi-side Agent URL is `http://192.168.3.100:28765`.
+browser URL is `http://bhushan-Precision-3660.local`; it resolves to the 10-series lab interface and
+uses standard HTTP port 80. Direct lab access remains available at `http://10.91.123.145:28765`.
+The Pi-side Agent URL is `http://192.168.3.100:28765`.
 Substitute your server address if you are testing another installation.
 
 ## 1. Confirm that the server is reachable
@@ -11,7 +11,7 @@ Substitute your server address if you are testing another installation.
 From a computer on the lab network:
 
 ```text
-http://targethub.10-91-123-145.nip.io/app
+http://bhushan-Precision-3660.local/app
 ```
 
 If the page does not load, run these commands on the TargetHub server:
@@ -19,8 +19,8 @@ If the page does not load, run these commands on the TargetHub server:
 ```bash
 cd /home/omkar_motaghare/TargetHub
 docker compose ps
-curl http://targethub.10-91-123-145.nip.io/health/live
-curl http://targethub.10-91-123-145.nip.io/health/ready
+curl http://bhushan-Precision-3660.local/health/live
+curl http://bhushan-Precision-3660.local/health/ready
 ```
 
 Expected:
@@ -173,7 +173,7 @@ On the tester's computer:
 
 ```bash
 python3 -m pip install --user "targethub-sdk[console] @ git+https://github.com/omkar-motaghare/TargetHub#subdirectory=sdk/python"
-export TARGETHUB_URL=http://targethub.10-91-123-145.nip.io
+export TARGETHUB_URL=http://bhushan-Precision-3660.local
 targethub login --username <tester-username>
 ```
 
