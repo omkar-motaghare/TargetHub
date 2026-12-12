@@ -72,7 +72,7 @@ def run_ps(repo, env, *args):
 
 
 def check_generated(values: dict[str, str], port: str):
-    assert values["TARGETHUB_BIND"] == "127.0.0.1"
+    assert values["TARGETHUB_BIND"] == "0.0.0.0"
     assert values["TARGETHUB_PORT"] == port
     assert len(values["SECRET_KEY"]) == 64 and int(values["SECRET_KEY"], 16) >= 0
     assert len(values["POSTGRES_PASSWORD"]) == 48
@@ -181,6 +181,6 @@ def test_install_ps1_configures_domain_tls(sandbox):
     assert result.returncode == 0, result.stdout + result.stderr
     values = read_env(repo)
     assert values["TARGETHUB_PUBLIC_URL"] == "https://hub.example.com"
-    assert values["TARGETHUB_BIND"] == "127.0.0.1"
+    assert values["TARGETHUB_BIND"] == "0.0.0.0"
     assert values["TARGETHUB_TLS_BIND"] == "0.0.0.0"
     assert values["COMPOSE_FILE"] == "docker-compose.yml;docker-compose.tls.yml"

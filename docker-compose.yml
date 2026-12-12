@@ -48,7 +48,7 @@ services:
       API_WORKERS: ${API_WORKERS:-2}
       DATABASE_URL: postgresql://targethub:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/targethub
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY to a random 32+ character value}
-      TARGETHUB_PUBLIC_URL: ${TARGETHUB_PUBLIC_URL:-http://localhost:28765}
+      TARGETHUB_PUBLIC_URL: ${TARGETHUB_PUBLIC_URL:-http://localhost}
       ADMIN_BOOTSTRAP_TOKEN: ${ADMIN_BOOTSTRAP_TOKEN:-}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       ARTIFACT_DIR: /data/artifacts
@@ -62,7 +62,7 @@ services:
     volumes:
       - artifacts:/data/artifacts
     ports:
-      - "${TARGETHUB_BIND:-127.0.0.1}:${TARGETHUB_PORT:-28765}:8000"
+      - "${TARGETHUB_BIND:-127.0.0.1}:${TARGETHUB_PORT:-80}:8000"
     depends_on:
       db:
         condition: service_healthy

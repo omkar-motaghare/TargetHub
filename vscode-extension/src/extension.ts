@@ -9,7 +9,7 @@ const TOKEN_ID_KEY = 'targethub.tokenId'
 const DURATIONS = ['30', '60', '120', '240']
 
 async function client(context: vscode.ExtensionContext): Promise<HubClient> {
-  const url = vscode.workspace.getConfiguration('targethub').get<string>('url', 'http://127.0.0.1:28765')
+  const url = vscode.workspace.getConfiguration('targethub').get<string>('url', 'http://127.0.0.1')
   const token = await context.secrets.get(TOKEN_KEY)
   return new HubClient(url, token)
 }
@@ -313,7 +313,7 @@ export function activate(context: vscode.ExtensionContext): void {
   register('targethub.useToken', async () => {
     const token = await vscode.window.showInputBox({ prompt: 'Personal API token (Account → API tokens)', password: true })
     if (!token) return
-    const url = vscode.workspace.getConfiguration('targethub').get<string>('url', 'http://127.0.0.1:28765')
+    const url = vscode.workspace.getConfiguration('targethub').get<string>('url', 'http://127.0.0.1')
     const candidate = new HubClient(url, token.trim())
     const username = await candidate.username()
     await context.secrets.store(TOKEN_KEY, token.trim())

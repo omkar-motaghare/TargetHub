@@ -16,7 +16,7 @@ Requirements: a TargetHub server you can reach (docker compose up, or
 `uvicorn app.main:app` in backend/), and an admin account. If the server has no
 users yet and you pass --bootstrap-token, the admin is created for you.
 
-  python tools/demo_lab.py --hub http://localhost:28765 --admin admin --password 'admin-pass'
+  python tools/demo_lab.py --hub http://localhost --admin admin --password 'admin-pass'
 
 If the hub runs in Docker and must reach the DD mock on this machine, pass
 --dd-url-for-hub http://host.docker.internal:5003 (Docker Desktop) or your
@@ -95,7 +95,7 @@ def wait_for(url: str, seconds: float = 30, headers: dict | None = None) -> None
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="TargetHub simulated demo lab")
-    parser.add_argument("--hub", default="http://localhost:28765")
+    parser.add_argument("--hub", default="http://localhost")
     parser.add_argument("--admin", default="admin")
     parser.add_argument("--password", required=True)
     parser.add_argument("--bootstrap-token", help="create the admin if the server has no users yet")

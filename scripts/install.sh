@@ -8,8 +8,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 PROJECT=targethub
-PORT=28765
-BIND=127.0.0.1
+PORT=80
+BIND=0.0.0.0
 DOMAIN=""
 URL=""
 IMAGE=""
@@ -47,8 +47,8 @@ usage() {
   cat <<'EOF'
 Usage: sudo ./scripts/install.sh [options]
   --project NAME       Compose project name (default: targethub)
-  --port PORT          TargetHub port (default: 28765)
-  --bind ADDRESS       Bind address (default: 127.0.0.1; use 0.0.0.0 for LAN access)
+  --port PORT          TargetHub port (default: 80)
+  --bind ADDRESS       Bind address (default: 0.0.0.0; use 127.0.0.1 behind a local proxy)
   --domain NAME        Enable public Caddy HTTPS on ports 80/443
   --url URL            Public URL (default: http, server IP and port)
   --image REF          Published TargetHub image; otherwise build local source

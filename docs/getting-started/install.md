@@ -13,9 +13,10 @@ TargetHub is installed once per team. The server contains the web UI, API, Postg
 
 Recommended minimum: 2 CPU cores, 4 GB RAM and 10 GB free disk. Use wired networking and a stable DHCP reservation or static address for a permanent server.
 
-The default internal URL is `http://<server-ip>:28765`. Keep it on a trusted organizational LAN or VPN.
-Do not forward the published host port from an internet router. The installer treats 28765 as a stable
-default but accepts an explicit `--port`/`-Port` override. Port 8000 remains the internal container port.
+The default internal URL is `http://<server-ip>`, using standard HTTP port 80. Keep it on a trusted
+organizational LAN or VPN. Do not forward it from an internet router. The installer uses port 80 by
+default but accepts an explicit `--port`/`-Port` override if that port is occupied. Port 8000 remains
+the internal container port.
 
 ## Windows: one command
 
@@ -58,7 +59,7 @@ The installer detects the supported APT distribution, installs Docker Engine/Com
 | `--project team_a` | `-Project team_a` | Change Compose project name |
 | `--bind 192.168.3.100` | `-Bind 192.168.3.100` | Limit publication to one host interface |
 | `--domain hub.example.com` | `-Domain hub.example.com` | Publish Caddy HTTPS on 80/443 |
-| `--url http://lab-server:28765` | `-Url http://lab-server:28765` | Override detected public address |
+| `--url http://lab-server` | `-Url http://lab-server` | Override detected public address |
 | `--image <ref>` | `-Image <ref>` | Pull an approved image instead of building source |
 | `--skip-deps` | `-SkipDependencyInstall` | For IT-managed hosts only |
 | `--no-start` | `-NoStart` | Prepare dependencies/configuration without starting |
@@ -77,8 +78,8 @@ The bootstrap endpoint refuses additional setup after the first user exists.
 
 ```bash
 docker compose ps
-curl http://<server-ip>:28765/health/live
-curl http://<server-ip>:28765/health/ready
+curl http://<server-ip>/health/live
+curl http://<server-ip>/health/ready
 ```
 
 Both `targethub-api-1` and `targethub-db-1` should be healthy.
