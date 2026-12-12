@@ -1,6 +1,8 @@
 # First-time lab test
 
-This walkthrough is for a new tester with no TargetHub experience. It uses the current lab instance at
+This walkthrough is for a new tester with no TargetHub experience. The current corporate-network
+browser URL is `http://targethub.10-91-123-145.nip.io`; it uses the standard HTTP port so corporate
+proxy/firewall policies do not block the nonstandard port. Direct lab access remains available at
 `http://10.91.123.145:28765`. The Pi-side Agent URL is `http://192.168.3.100:28765`.
 Substitute your server address if you are testing another installation.
 
@@ -9,7 +11,7 @@ Substitute your server address if you are testing another installation.
 From a computer on the lab network:
 
 ```text
-http://10.91.123.145:28765/app
+http://targethub.10-91-123-145.nip.io/app
 ```
 
 If the page does not load, run these commands on the TargetHub server:
@@ -17,8 +19,8 @@ If the page does not load, run these commands on the TargetHub server:
 ```bash
 cd /home/omkar_motaghare/TargetHub
 docker compose ps
-curl http://10.91.123.145:28765/health/live
-curl http://10.91.123.145:28765/health/ready
+curl http://targethub.10-91-123-145.nip.io/health/live
+curl http://targethub.10-91-123-145.nip.io/health/ready
 ```
 
 Expected:
@@ -171,7 +173,7 @@ On the tester's computer:
 
 ```bash
 python3 -m pip install --user "targethub-sdk[console] @ git+https://github.com/omkar-motaghare/TargetHub#subdirectory=sdk/python"
-export TARGETHUB_URL=http://10.91.123.145:28765
+export TARGETHUB_URL=http://targethub.10-91-123-145.nip.io
 targethub login --username <tester-username>
 ```
 
