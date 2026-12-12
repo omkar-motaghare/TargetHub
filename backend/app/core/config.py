@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///targethub.db"
 
     secret_key: str
-    targethub_public_url: str = "http://localhost"
+    targethub_public_url: str = "http://localhost:5051"
 
     # One-time first-admin bootstrap. Unset/empty disables bootstrap entirely.
     admin_bootstrap_token: str | None = None

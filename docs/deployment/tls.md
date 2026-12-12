@@ -34,7 +34,7 @@ For an internal CA or a name without public DNS, replace the site block in `dock
 
 ## Your own reverse proxy
 
-Forward to the published API port (`TARGETHUB_BIND`/`TARGETHUB_PORT`, default port 80
+Forward to the published API port (`TARGETHUB_BIND`/`TARGETHUB_PORT`, default port 5051
 behind a proxy) and:
 
 - pass WebSocket upgrades for `/api/v1/sessions/*/serial/ws`;
@@ -46,7 +46,7 @@ nginx example:
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1;
+    proxy_pass http://127.0.0.1:5051;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;   # map $http_upgrade $connection_upgrade { default upgrade; '' close; }

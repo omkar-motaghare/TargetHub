@@ -36,7 +36,7 @@ describe('Admin overview', () => {
   })
 
   it('confirms a clean configuration and warns about a localhost public URL', async () => {
-    vi.mocked(api.getSystemOverview).mockResolvedValue({ ...base, public_url: 'http://localhost' })
+    vi.mocked(api.getSystemOverview).mockResolvedValue({ ...base, public_url: 'http://localhost:5051' })
     render(<MemoryRouter><AdminOverview /></MemoryRouter>)
     expect(await screen.findByText(/No problems found/)).toBeInTheDocument()
     expect(screen.getByText(/points at localhost/)).toBeInTheDocument()

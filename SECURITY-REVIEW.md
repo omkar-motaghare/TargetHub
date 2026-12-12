@@ -112,7 +112,7 @@ Add a Postgres exclusion constraint (`EXCLUDE USING gist` on `target_id` + tstzr
 
 **Problem:**
 The generated enrollment install command (`curl -fsSL {install_url} | sudo bash -s -- ...`) and the installer itself (`curl -fsSL "${TARGETHUB_URL%/}/web/agent/targethub_agent.py" -o "$TEMP_AGENT_PATH"`) fetch and execute code as root (the systemd unit has no `User=`, so `targethub_agent.py` runs as root) with **no integrity verification** of the downloaded script — `sha256sum` is present only to derive a config filename, never to check the fetched payload against a known-good hash/signature. `TARGETHUB_PUBLIC_URL` (used to build both the install command and the in-script download URL) used to
-default to port 8000; the current installed HTTP default is `http://localhost` in
+default to port 8000; the current installed HTTP default is `http://localhost:5051` in
 `core/config.py`/`.env.example`, while the container-internal API port remains 8000. It is still
 plaintext HTTP by design for trusted lab installations and must be replaced with HTTPS for exposed use.
 
