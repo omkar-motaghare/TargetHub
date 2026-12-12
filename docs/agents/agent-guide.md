@@ -62,7 +62,7 @@ The separate `ssh`, `telnet`, `ftp` and `network` types use server-side network 
 TCP tunnel streams apply backpressure rather than dropping bytes. One session owns each configured
 resource, and disconnect/release closes both the Agent socket and any helper process promptly.
 
-## DD fallback on an agent
+## Power through DD from an Agent fallback
 
 When only an Agent can reach DD, declare a local `power` resource with `backend: "dd"` and reference
 the API key by environment-variable name. Never store the key in JSON. Plain HTTP with an API key

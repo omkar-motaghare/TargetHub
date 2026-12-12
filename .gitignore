@@ -54,6 +54,7 @@ out/
 backend/app/web/react/
 frontend/test-results/
 frontend/playwright-report/
+site/
 dist/
 *.egg-info/
 build/

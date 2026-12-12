@@ -9,7 +9,7 @@ Start with `docker compose ps` and `docker compose logs --tail=200 api`. Every A
 | --- | --- |
 | `install.sh` stops with "stack did not become healthy" | Read the printed logs. Common: port already in use (`--port`), weak or missing `SECRET_KEY` (the server refuses short or placeholder keys), database password changed after the volume was created (put the original `POSTGRES_PASSWORD` back). |
 | Image pull fails with 403 / TLS errors | A corporate proxy blocks Docker Hub or GHCR. Configure Docker's proxy and registry mirror, or build on a machine with access and `docker save` / `docker load` the images. |
-| UI shows "TargetHub API is running … web UI has not been built" | You run the API from source without building the frontend. See [Installation](../getting-started/install.md#running-without-docker-evaluation-or-development). |
+| UI shows "TargetHub API is running … web UI has not been built" | You run the API from source without building the frontend. Build `frontend/dist` by following the [development guide](../developer-guide/local-docker-development.md#run-everything-from-source). |
 | Everyone is logged out after a restart | `SECRET_KEY` changed. Keep `.env` stable and back it up. |
 | "Too many failed attempts" on login | Rate limit after repeated failures per IP; wait `AUTH_FAILURE_WINDOW_SECONDS` (default 5 min). |
 | Lost admin password | `scripts/reset_admin_user.sh reset <user>` ([Administration](../admin-guide/administration.md#recovering-access)). |

@@ -8,6 +8,7 @@ TargetHub lets an embedded team reserve and safely use shared physical or IP-acc
 | --- | --- |
 | Understand current maturity and blockers | [Current project status](project-status.md) |
 | Install a Windows or Linux server | [Installation](getting-started/install.md) |
+| Perform the first end-to-end lab test | [First-time lab test](getting-started/first-lab-test.md) |
 | Use TargetHub as an engineer | [User guide](user-guide/using-targethub.md) |
 | Add users, targets, teams and policy | [Administration](admin-guide/administration.md) |
 | Enroll Linux, Raspberry Pi or Windows hardware hosts | [Agent guide](agents/agent-guide.md) |

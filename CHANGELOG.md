@@ -39,6 +39,9 @@
   BusyBox-safe group membership, stable SSH/serial resources and hardened reboot persistence.
 
 ### Fixed
+- Documentation now has a first-user lab walkthrough, current production evidence and a strict
+  MkDocs CI build; malformed repository/download placeholders were corrected. Frontend lockfiles were
+  updated to remove the reported React Router and `ws` advisories.
 - Console transcripts could come back with chunks out of order when several were stored within the same second; chunks now carry microsecond timestamps.
 - PostgreSQL rejected NUL bytes from real serial streams and could leave the request transaction in a
   pending-rollback state. Transcripts now keep a visible `\\x00` representation while the live binary

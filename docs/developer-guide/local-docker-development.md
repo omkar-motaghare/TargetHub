@@ -51,6 +51,10 @@ bash scripts/e2e-agent.sh
 # Frontend
 cd frontend && npm run typecheck && npm test && npm run build
 
+# Documentation (same command CI runs)
+python3 -m pip install -r docs/requirements.txt
+mkdocs build --strict
+
 # Browser smoke (builds the SPA, starts a server, drives Chrome with Playwright)
 PLAYWRIGHT_CHANNEL=chrome bash scripts/e2e-ui.sh       # or PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome
 

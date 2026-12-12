@@ -100,7 +100,7 @@ function Install-Python {
     } else {
       $installerName = 'python-3.12.8-amd64.exe'
     }
-    $installerUrl = "https://<scrubbed-url-domain>/ftp/python/3.12.8/$installerName"
+    $installerUrl = "https://www.python.org/ftp/python/3.12.8/$installerName"
     $installerPath = Join-Path $env:TEMP $installerName
     Write-Host 'Windows Package Manager is unavailable. Downloading the official Python 3.12 installer...'
     try {

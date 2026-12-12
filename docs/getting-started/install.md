@@ -18,7 +18,7 @@ The default internal URL is `http://<server-ip>:8000`. Keep it on a trusted orga
 ## Windows: one command
 
 ```powershell
-git clone https://<scrubbed-url-domain>/omkar-motaghare/TargetHub.git
+git clone https://github.com/omkar-motaghare/TargetHub.git
 cd TargetHub
 git checkout develop
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -40,7 +40,7 @@ If WSL or Docker requires a reboot, reboot and run the same command again. Do no
 ## Linux: one command
 
 ```bash
-git clone https://<scrubbed-url-domain>/omkar-motaghare/TargetHub.git
+git clone https://github.com/omkar-motaghare/TargetHub.git
 cd TargetHub
 git checkout develop
 sudo ./scripts/install.sh
@@ -56,7 +56,7 @@ The installer detects the supported APT distribution, installs Docker Engine/Com
 | `--project team_a` | `-Project team_a` | Change Compose project name |
 | `--bind 192.168.3.100` | `-Bind 192.168.3.100` | Limit publication to one host interface |
 | `--domain hub.example.com` | `-Domain hub.example.com` | Publish Caddy HTTPS on 80/443 |
-| `--url <scrubbed-url-domain> | `-Url <scrubbed-url-domain> | Override detected public address |
+| `--url http://lab-server:8000` | `-Url http://lab-server:8000` | Override detected public address |
 | `--image <ref>` | `-Image <ref>` | Pull an approved image instead of building source |
 | `--skip-deps` | `-SkipDependencyInstall` | For IT-managed hosts only |
 | `--no-start` | `-NoStart` | Prepare dependencies/configuration without starting |
@@ -75,8 +75,8 @@ The bootstrap endpoint refuses additional setup after the first user exists.
 
 ```bash
 docker compose ps
-curl http://<scrubbed-url-domain>/health/live
-curl http://<scrubbed-url-domain>/health/ready
+curl http://<server-ip>:8000/health/live
+curl http://<server-ip>:8000/health/ready
 ```
 
 Both `targethub-api-1` and `targethub-db-1` should be healthy.

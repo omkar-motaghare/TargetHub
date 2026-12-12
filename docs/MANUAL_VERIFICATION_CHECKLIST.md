@@ -15,7 +15,7 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Other machines on the trusted LAN can open `http://<server-ip>:8000/app`.
 - [ ] `.env` ACL/mode prevents ordinary users from reading secrets.
 - [x] 0.1.0 PostgreSQL backup restores into an isolated 0.2.0 database with all 3 users preserved;
-      migration `20261125_01`, readiness and authenticated API checks pass.
+      migration and readiness checks pass. The latest production migration is `20261130_01`.
 
 ## B. Windows agent
 
@@ -94,7 +94,7 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Run 10+ browsing users and 3+ concurrent consoles without unacceptable degradation.
 - [x] Resolve Gunicorn runtime/control-path permission warning.
 - [ ] Publish approved internal amd64/arm64 image and release notes.
-- [x] Backend 326 tests, frontend 47 tests, SDK 29 tests, extension 18 tests, lint, builds, wheel/VSIX and
+- [x] Backend 334 tests, frontend 53 tests, SDK 29 tests, extension 18 tests, lint, builds, wheel/VSIX and
       live Agent E2E pass at the candidate checkout.
 
 ## Findings

@@ -54,7 +54,7 @@ The current standard internal deployment is `http://<server-ip>:8000` on a trust
 ### Windows 10/11
 
 ```powershell
-git clone https://<scrubbed-url-domain>/omkar-motaghare/TargetHub.git
+git clone https://github.com/omkar-motaghare/TargetHub.git
 cd TargetHub
 git checkout develop
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -67,7 +67,7 @@ If Windows or WSL requests a reboot, reboot and run the same command again. Exis
 ### Debian 12, Ubuntu 22.04/24.04 or Raspberry Pi OS Bookworm
 
 ```bash
-git clone https://<scrubbed-url-domain>/omkar-motaghare/TargetHub.git
+git clone https://github.com/omkar-motaghare/TargetHub.git
 cd TargetHub
 git checkout develop
 sudo ./scripts/install.sh
@@ -83,8 +83,8 @@ http://<server-ip>:8000/app
 
 ```bash
 docker compose ps
-curl http://<scrubbed-url-domain>/health/live
-curl http://<scrubbed-url-domain>/health/ready
+curl http://<server-ip>:8000/health/live
+curl http://<server-ip>:8000/health/ready
 ```
 
 Use the bootstrap token printed by the installer to create the first administrator. Never share `.env` or enrollment tokens.
@@ -137,6 +137,7 @@ See the [current project status](docs/project-status.md), [roadmap](docs/develop
 ## Documentation
 
 - [Installation](docs/getting-started/install.md)
+- [First-time lab test walkthrough](docs/getting-started/first-lab-test.md)
 - [User guide](docs/user-guide/using-targethub.md)
 - [Administration](docs/admin-guide/administration.md)
 - [Agent guide](docs/agents/agent-guide.md)
