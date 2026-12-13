@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   clearAuthToken,
+  changePassword,
   getAuthToken,
   inspectInvitation,
   listTargets,
@@ -113,5 +114,27 @@ describe('token refresh', () => {
     )
     await expect(listTargets()).rejects.toMatchObject({ status: 401 })
     expect(onUnauthorized).toHaveBeenCalled()
+  })
+
+  it('does not treat an incorrect current password as an expired session', async () => {
+    setTokens({ access_token: 'old', refresh_token: 'thr_old' })
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({ detail: 'Incorrect username or current password' }, 401),
+    )
+
+    await expect(changePassword({
+      username: 'admin',
+      current_password: 'wrong',
+      new_password: 'new-password',
+    })).rejects.toMatchObject({
+      status: 401,
+      message: 'Incorrect username or current password',
+    })
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/auth/refresh'))).toBe(false)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(getAuthToken()).toBe('old')
   })
 })

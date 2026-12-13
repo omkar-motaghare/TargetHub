@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 
-import { changePassword } from '../services/api'
+import { ApiError, changePassword } from '../services/api'
 import { errorMessage } from '../utils/ui'
 
 type Props = {
@@ -49,7 +49,11 @@ export default function ChangePasswordForm({ initialUsername = '', lockUsername 
       setConfirmPassword('')
       onSuccess?.()
     } catch (error) {
-      setMessage(errorMessage(error))
+      if (error instanceof ApiError && error.status === 401) {
+        setMessage(error.message || 'Incorrect username or current password.')
+      } else {
+        setMessage(errorMessage(error))
+      }
     } finally {
       setSubmitting(false)
     }

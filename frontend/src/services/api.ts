@@ -244,13 +244,18 @@ async function request<T>(path: string, options: RequestInit = {}, fallback = 'R
     throw new ApiError(0, error instanceof Error ? error.message : 'Network request failed')
   }
 
-  if (response.status === 401 && retry && !path.startsWith('/auth/token') && !path.startsWith('/auth/refresh')) {
+  const credentialEndpoint =
+    path.startsWith('/auth/token') ||
+    path.startsWith('/auth/refresh') ||
+    path.startsWith('/auth/change-password')
+
+  if (response.status === 401 && retry && !credentialEndpoint) {
     if (await refreshAccessToken()) return request<T>(path, options, fallback, false)
   }
 
   if (!response.ok) {
     const message = await parseError(response, fallback)
-    if (response.status === 401 && unauthorizedHandler && !path.startsWith('/auth/token')) unauthorizedHandler()
+    if (response.status === 401 && unauthorizedHandler && !credentialEndpoint) unauthorizedHandler()
     throw new ApiError(response.status, message)
   }
 
