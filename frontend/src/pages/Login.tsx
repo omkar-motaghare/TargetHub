@@ -103,8 +103,7 @@ export default function Login() {
             </button>
           </p>
           <p className="muted small">
-            Forgot your password or locked out? Ask a TargetHub administrator to reset it. Accounts are managed in
-            Admin → Users.
+            Forgot your password or locked out? Ask a TargetHub administrator for help.
           </p>
           <p className="muted small">
             Have an invitation? <Link to="/register">Create your account</Link>.

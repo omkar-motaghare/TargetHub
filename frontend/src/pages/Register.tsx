@@ -107,10 +107,6 @@ export default function Register() {
             />
           </label>
           <button className="button" type="submit">Continue</button>
-          <p className="muted small">
-            The invitation URL contains the one-time token. You do not need to extract or paste the token
-            separately.
-          </p>
         </form>
       )}
       {loading && <div className="feedback info">Checking invitation…</div>}
