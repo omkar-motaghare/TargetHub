@@ -436,18 +436,20 @@ th {
 	width: min(420px, calc(100vw - 2rem));
 	box-shadow: 0 16px 36px rgba(12, 22, 34, 0.24);
 	animation: toast-in 0.18s ease-out;
-	display: flex;
-	justify-content: space-between;
-	align-items: flex-start;
-	gap: 0.75rem;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: start;
+	column-gap: 0.75rem;
 }
 
 .toast > span {
-	flex: 1;
+	min-width: 0;
+	align-self: center;
 }
 
 .toast .link-button {
-	flex: 0 0 auto;
+	grid-column: 2;
+	align-self: start;
 	color: currentColor;
 	background: transparent;
 	border: 0;
@@ -604,7 +606,7 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 
 .feedback { display: flex; justify-content: space-between; gap: 0.6rem; align-items: flex-start; }
 .feedback > div, .feedback > pre { flex: 1; }
-.feedback.info { flex-direction: column; }
+.feedback.info:not(.toast) { flex-direction: column; }
 .feedback .link-button { flex: 0 0 auto; }
 
 .status-pill {
