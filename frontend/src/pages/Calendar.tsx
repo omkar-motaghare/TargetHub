@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 
+import Toast from '../components/Toast'
 import { listTargets, reservationCalendar } from '../services/api'
 import { useAuth } from '../services/auth'
 import type { Reservation, Target } from '../services/types'
@@ -62,7 +63,7 @@ export default function Calendar() {
           ))}
         </div>
       </div>
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
 
       <div className="card timeline">
         <div className="timeline-row timeline-axis">

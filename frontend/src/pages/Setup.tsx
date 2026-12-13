@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react'
+
+import Toast from '../components/Toast'
 import { Link, useNavigate } from 'react-router'
 
 import { bootstrapAdmin, getSetupStatus } from '../services/api'
@@ -61,7 +63,7 @@ export default function Setup() {
       <h2 className="page-title">Set up TargetHub</h2>
       <p className="muted">Create the first administrator account for this TargetHub instance.</p>
       {enabled === false && <div className="feedback error">First-run setup is unavailable or already complete.</div>}
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
       <form onSubmit={submit}>
         <label>
           <span className="muted">Admin username</span>

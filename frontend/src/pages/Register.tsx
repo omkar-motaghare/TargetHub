@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
+import Toast from '../components/Toast'
 import { inspectInvitation, registerWithInvitation } from '../services/api'
 import { useAuth } from '../services/auth'
 import type { UserInvitationPublic } from '../services/types'
@@ -116,7 +117,13 @@ export default function Register() {
         </form>
       )}
       {loading && <div className="feedback info">Checking invitation…</div>}
-      {message && <div className={`feedback ${accountCreated ? 'info' : 'error'}`} role="alert">{message}</div>}
+      {message && (
+        <Toast
+          kind={accountCreated ? 'info' : 'error'}
+          text={message}
+          onDismiss={() => setMessage(null)}
+        />
+      )}
       {invitation && !accountCreated && (
         <>
           <dl className="definition-list">

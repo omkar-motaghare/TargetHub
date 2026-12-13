@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import SerialConsole from '../components/SerialConsole'
+import Toast from '../components/Toast'
 import {
   closeSession,
   deleteArtifact,
@@ -301,7 +302,12 @@ export default function SessionWorkspace() {
   const onConsoleEnded = useCallback(() => void load(), [load])
 
   if (!session) {
-    return message ? <div className="feedback error">{message}</div> : <div className="card">Loading session…</div>
+    return message ? (
+      <>
+        <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />
+        <div className="card">Session unavailable.</div>
+      </>
+    ) : <div className="card">Loading session…</div>
   }
 
   const active = session.status === 'active'
@@ -330,7 +336,7 @@ export default function SessionWorkspace() {
         </div>
       </div>
 
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
       {capability?.mode === 'simulated' && (
         <div className="feedback info">This capability is simulated: no real hardware is being controlled.</div>
       )}

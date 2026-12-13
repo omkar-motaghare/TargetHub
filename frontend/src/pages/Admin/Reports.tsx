@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 
+import Toast from '../../components/Toast'
 import { usageReport, usageReportCsv } from '../../services/api'
 import type { UsageCsvKind, UsageReport } from '../../services/types'
 import { downloadText, errorMessage } from '../../utils/ui'
@@ -93,7 +94,7 @@ export default function AdminReports() {
         </div>
       </div>
 
-      {message && <div className="feedback error" role="alert">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
       {loading && !report && <div className="card">Loading…</div>}
 
       {report && (

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router'
 
 import Toast from '../../components/Toast'
 import {
@@ -54,6 +55,7 @@ async function copyText(text: string): Promise<void> {
 
 export default function AdminUsers() {
   const auth = useAuth()
+  const navigate = useNavigate()
   const [users, setUsers] = useState<UserAdmin[]>([])
   const [invitations, setInvitations] = useState<UserInvitation[]>([])
   const [loading, setLoading] = useState(true)
@@ -101,15 +103,17 @@ export default function AdminUsers() {
     }
   }, [])
 
-  async function act(work: () => Promise<unknown>, success: string): Promise<void> {
+  async function act(work: () => Promise<unknown>, success: string): Promise<boolean> {
     setBusy(true)
     setMessage(null)
     try {
       await work()
       setMessage({ kind: 'info', text: success })
       await load()
+      return true
     } catch (error) {
       setMessage({ kind: 'error', text: errorMessage(error) })
+      return false
     } finally {
       setBusy(false)
     }
@@ -300,7 +304,17 @@ export default function AdminUsers() {
                     </td>
                     <td>
                       <select className="select" aria-label={`role of ${user.username}`} value={primaryRole(user)} disabled={busy}
-                        onChange={(e) => void act(() => updateUser(user.id, { roles: [e.target.value] }), `${user.username} is now ${e.target.value}.`)}>
+                        onChange={async (e) => {
+                          const nextRole = e.target.value
+                          const changed = await act(
+                            () => updateUser(user.id, { roles: [nextRole] }),
+                            `${user.username} is now ${nextRole}.`,
+                          )
+                          if (changed && self && nextRole !== 'admin') {
+                            await auth.refreshUser()
+                            navigate('/targets', { replace: true })
+                          }
+                        }}>
                         {ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
                       </select>
                     </td>

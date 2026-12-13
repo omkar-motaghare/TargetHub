@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
+import Toast from '../../components/Toast'
 import { getSystemOverview } from '../../services/api'
 import type { SystemOverview } from '../../services/types'
 import { errorMessage } from '../../utils/ui'
@@ -53,7 +54,7 @@ export default function AdminOverview() {
         </div>
       </div>
 
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
 
       {data && (
         <>

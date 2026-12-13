@@ -24,6 +24,7 @@ type AuthContextValue = {
   restoring: boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => void
+  refreshUser: () => Promise<void>
   isAdmin: boolean
   /** May reserve targets and operate hardware (admin or user, not viewer). */
   canOperate: boolean
@@ -75,16 +76,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(profileToAuthUser(await me()))
   }, [])
 
+  const refreshUser = useCallback(async () => {
+    setUser(profileToAuthUser(await me()))
+  }, [])
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       restoring,
       login,
       logout,
+      refreshUser,
       isAdmin: user?.role === 'admin',
       canOperate: user?.role === 'admin' || user?.role === 'user',
     }),
-    [user, restoring, login, logout],
+    [user, restoring, login, logout, refreshUser],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

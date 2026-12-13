@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 
 import ChangePasswordForm from '../components/ChangePasswordForm'
+import Toast from '../components/Toast'
 import { createApiToken, listApiTokens, logoutEverywhere, revokeApiToken } from '../services/api'
 import { useAuth } from '../services/auth'
 import type { ApiToken } from '../services/types'
@@ -69,7 +70,7 @@ export default function Account() {
         </button>
       </div>
 
-      {message && <div className={`feedback ${message.kind}`}>{message.text}</div>}
+      {message && <Toast kind={message.kind} text={message.text} onDismiss={() => setMessage(null)} />}
 
       <section className="card">
         <h3 style={{ marginTop: 0 }}>API tokens</h3>

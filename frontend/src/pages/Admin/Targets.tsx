@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 
 import StateBadge from '../../components/StateBadge'
+import Toast from '../../components/Toast'
 import {
   checkPower,
   getSystemOverview,
@@ -525,7 +526,7 @@ export default function AdminTargets() {
 
   return (
     <div className="grid" style={{ gap: '1rem' }}>
-      {message && <div className={`feedback ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
+      {message && <Toast kind={message.kind} text={message.text} onDismiss={() => setMessage(null)} />}
 
       <section className="card">
         <div className="page-head">

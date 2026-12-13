@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 
+import Toast from '../../components/Toast'
 import {
   createAgentEnrollment,
   disableAgent,
@@ -119,7 +120,7 @@ export default function AdminAgents() {
 
   return (
     <div className="grid" style={{ gap: '1rem' }}>
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
 
       <div className="card">
         <div className="page-head">

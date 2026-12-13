@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
+import Toast from '../components/Toast'
 import { closeSession, listSessions, listTargets } from '../services/api'
 import { useAuth } from '../services/auth'
 import type { Session, Target } from '../services/types'
@@ -65,7 +66,7 @@ export default function Sessions() {
         </button>
       </div>
 
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
 
       <div className="list">
         {!loading && active.length === 0 && (

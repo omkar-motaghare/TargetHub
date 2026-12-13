@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 
+import Toast from '../../components/Toast'
 import { getPolicy, getWebhooks, saveWebhooks, testWebhook, updatePolicy } from '../../services/api'
 import type { ReservationPolicy, Webhook } from '../../services/types'
 import { errorMessage } from '../../utils/ui'
@@ -52,7 +53,7 @@ export default function AdminSettings() {
 
   return (
     <div className="grid" style={{ gap: '1rem' }}>
-      {message && <div className={`feedback ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
+      {message && <Toast kind={message.kind} text={message.text} onDismiss={() => setMessage(null)} />}
 
       <section className="card">
         <h3 style={{ marginTop: 0 }}>Reservation policy</h3>

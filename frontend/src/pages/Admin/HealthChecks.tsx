@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 
+import Toast from '../../components/Toast'
 import {
   deleteHealthCheck,
   getHealthCheck,
@@ -115,7 +116,13 @@ function Editor({ target, check, onChanged }: { target: Target; check: HealthChe
         Powers the board and waits for text on its serial console. Needs one enabled serial and one enabled power capability.
         A board that fails repeatedly is put into maintenance and returns to service when a later check passes.
       </p>
-      {message && <div className={`feedback ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
+      {message && (
+        <Toast
+          kind={message.kind}
+          text={message.text}
+          onDismiss={() => setMessage(null)}
+        />
+      )}
       <form onSubmit={(event) => void save(event)} className="stack">
         <label className="small"><input type="checkbox" checked={form.enabled} onChange={(event) => patch({ enabled: event.target.checked })} /> Enabled</label>
         <label className="small">Text expected on the console
@@ -218,7 +225,7 @@ export default function AdminHealthChecks() {
           <button className="button" onClick={() => void load()} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
         </div>
       </div>
-      {message && <div className="feedback error" role="alert">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
 
       <div className="card">
         <div className="table-wrap">

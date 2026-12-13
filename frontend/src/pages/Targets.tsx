@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import StateBadge from '../components/StateBadge'
+import Toast from '../components/Toast'
 import {
   createReservation,
   getPolicy,
@@ -232,12 +233,7 @@ export default function Targets() {
       </div>
 
       {message && (
-        <div className={`feedback ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>
-          {message.text}
-          <button type="button" className="link-button" onClick={() => setMessage(null)} aria-label="dismiss">
-            ✕
-          </button>
-        </div>
+        <Toast kind={message.kind} text={message.text} onDismiss={() => setMessage(null)} />
       )}
 
       <div className="grid four" style={{ marginBottom: '0.9rem' }}>

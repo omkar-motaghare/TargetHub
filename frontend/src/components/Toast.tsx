@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 
 type Props = {
-  kind: 'error' | 'info'
+  kind: 'error' | 'info' | 'success'
   text: string
   onDismiss: () => void
 }

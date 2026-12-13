@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import ChangePasswordForm from '../components/ChangePasswordForm'
+import Toast from '../components/Toast'
 import { ApiError, getSetupStatus } from '../services/api'
 import { useAuth } from '../services/auth'
 import { errorMessage } from '../utils/ui'
@@ -51,8 +52,14 @@ export default function Login() {
       <h2 className="page-title">Sign in to TargetHub</h2>
       <p className="muted">Use your TargetHub account to access targets, sessions, and administration workflows.</p>
       {auth.restoring && <div className="feedback info">Checking existing session...</div>}
-      {message && <div className="feedback error">{message}</div>}
-      {changeSuccess && <div className="feedback info">Password changed successfully. Please sign in.</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
+      {changeSuccess && (
+        <Toast
+          kind="info"
+          text="Password changed successfully. Please sign in."
+          onDismiss={() => setChangeSuccess(false)}
+        />
+      )}
       {!showChangePassword ? (
         <>
           <form onSubmit={submit}>

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 
+import Toast from '../../components/Toast'
 import { listAuditEntries } from '../../services/api'
 import type { AuditEntry } from '../../services/types'
 import { errorMessage, prettyDate } from '../../utils/ui'
@@ -37,7 +38,7 @@ export default function AdminActivity() {
 
   return (
     <div className="grid" style={{ gap: '0.8rem' }}>
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
 
       <div className="card">
         <div className="page-head">

@@ -6,10 +6,16 @@ import * as api from '../../services/api'
 import type { UserInvitation, UserInvitationCreated } from '../../services/types'
 import AdminUsers from './Users'
 
+const refreshUser = vi.fn()
+const navigate = vi.fn()
 vi.mock('../../services/api')
 vi.mock('../../services/auth', () => ({
-  useAuth: () => ({ user: { username: 'admin' } }),
+  useAuth: () => ({ user: { username: 'admin' }, refreshUser }),
 }))
+vi.mock('react-router', async (importOriginal) => {
+  const original = await importOriginal<typeof import('react-router')>()
+  return { ...original, useNavigate: () => navigate }
+})
 
 const invitation: UserInvitation = {
   id: 'inv-1',
@@ -36,6 +42,7 @@ describe('Admin users invitations', () => {
       registration_url: 'https://hub.example.com/app/register?token=thi_secret',
     } satisfies UserInvitationCreated)
     vi.mocked(api.revokeUserInvitation).mockResolvedValue(undefined)
+    refreshUser.mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -145,5 +152,24 @@ describe('Admin users invitations', () => {
     expect(alert).toHaveTextContent('cannot remove admin role from the last admin user')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss notification' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('refreshes identity and leaves admin after self-demotion', async () => {
+    vi.mocked(api.listUsers).mockResolvedValue([{
+      id: 1,
+      username: 'admin',
+      roles: ['admin'],
+      created_at: null,
+    }])
+    vi.mocked(api.updateUser).mockResolvedValue({
+      id: 1,
+      username: 'admin',
+      roles: ['user'],
+      created_at: null,
+    })
+    render(<AdminUsers />)
+    fireEvent.change(await screen.findByLabelText('role of admin'), { target: { value: 'user' } })
+    await waitFor(() => expect(refreshUser).toHaveBeenCalledTimes(1))
+    expect(navigate).toHaveBeenCalledWith('/targets', { replace: true })
   })
 })

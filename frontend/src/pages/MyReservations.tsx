@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
+import Toast from '../components/Toast'
 import {
   createSession,
   extendReservation,
@@ -101,7 +102,7 @@ export default function MyReservations() {
         </button>
       </div>
 
-      {message && <div className={`feedback ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
+      {message && <Toast kind={message.kind} text={message.text} onDismiss={() => setMessage(null)} />}
 
       <div className="list">
         {!loading && active.length === 0 && (

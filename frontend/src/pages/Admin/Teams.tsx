@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 
+import Toast from '../../components/Toast'
 import { createTeam, deleteTeam, listTargets, listTeams, listUsers, updateTeam } from '../../services/api'
 import type { Target, Team, UserAdmin } from '../../services/types'
 import { errorMessage } from '../../utils/ui'
@@ -41,7 +42,7 @@ function TeamEditor({ team, users, targets, onSaved, onCancel }: {
   return (
     <form className="card" onSubmit={(event) => void save(event)} aria-label="team editor">
       <h3 style={{ marginTop: 0 }}>{team ? `Edit ${team.name}` : 'New team'}</h3>
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
       <label className="field">
         <span>Name</span>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
@@ -121,7 +122,7 @@ export default function AdminTeams() {
         </div>
         <button className="button" type="button" onClick={() => setEditing('new')}>New team</button>
       </div>
-      {message && <div className="feedback error">{message}</div>}
+      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
       {editing && (
         <TeamEditor
           key={editing === 'new' ? 'new' : editing.id}
