@@ -8,6 +8,10 @@ username and password. A registration link works once and cannot be used after i
 expired; ask the administrator for a new invitation if that happens. Accounts created directly by an admin
 have a temporary password that should be changed under **Account** after the first sign-in.
 
+TargetHub does not send the invitation by e-mail. Your administrator copies the URL and sends it through
+an approved team channel. Keep the URL private because anyone holding it can accept that specific
+invitation before it expires.
+
 ## Roles
 
 | Role | Can |

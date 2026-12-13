@@ -24,6 +24,13 @@ invitation token is never listed again. The recipient chooses a username and pas
 display name and role remain fixed by the invitation. Invitations are listed with active, accepted,
 revoked or expired status and active invitations can be revoked.
 
+TargetHub **does not send invitation e-mail**. The e-mail is stored as an account/invitation identifier
+and for future integrations. After creating an invitation, copy the URL and send it through your approved
+team channel. Copy also works on plain internal HTTP through a browser fallback.
+
+The Users and Invitations tables refresh every 15 seconds and immediately when the browser tab regains
+focus, in addition to the manual **Refresh** buttons.
+
 | Role | Typical use |
 | --- | --- |
 | admin | Lab owners. Manage everything, force-release reservations. Keep this group small. |

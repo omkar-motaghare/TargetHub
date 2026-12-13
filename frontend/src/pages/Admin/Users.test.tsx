@@ -1,5 +1,5 @@
 import React from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '../../services/api'
@@ -71,5 +71,43 @@ describe('Admin users invitations', () => {
     expect(table.getByText('existing@example.com')).toBeInTheDocument()
     fireEvent.click(table.getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(api.revokeUserInvitation).toHaveBeenCalledWith('inv-1'))
+  })
+
+  it('falls back to document copy on plain HTTP', async () => {
+    const writeText = vi.fn(async () => Promise.reject(new Error('denied')))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const execCommand = vi.fn(() => true)
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand })
+    render(<AdminUsers />)
+    const form = within(screen.getByRole('form', { name: 'invitation form' }))
+    fireEvent.change(form.getByLabelText('Email *'), { target: { value: 'new@example.com' } })
+    fireEvent.click(form.getByRole('button', { name: 'Create invitation' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy URL' }))
+
+    await waitFor(() => expect(writeText).toHaveBeenCalled())
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    expect(await screen.findByText('Invitation URL copied.')).toBeInTheDocument()
+  })
+
+  it('refreshes users and invitations automatically', async () => {
+    vi.useFakeTimers()
+    try {
+      render(<AdminUsers />)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(api.listUsers).toHaveBeenCalledTimes(1)
+      expect(api.listUserInvitations).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        vi.advanceTimersByTime(15_000)
+        await Promise.resolve()
+      })
+
+      expect(api.listUsers).toHaveBeenCalledTimes(2)
+      expect(api.listUserInvitations).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

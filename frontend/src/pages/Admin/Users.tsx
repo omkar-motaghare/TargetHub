@@ -13,6 +13,8 @@ import { useAuth } from '../../services/auth'
 import { ROLES, type UserAdmin, type UserInvitation, type UserInvitationCreated, type UserRole } from '../../services/types'
 import { errorMessage, relativeTime } from '../../utils/ui'
 
+const REFRESH_INTERVAL_MS = 15_000
+
 const ROLE_HELP: Record<UserRole, string> = {
   admin: 'manages targets, agents, users and settings',
   user: 'reserves targets and operates hardware',
@@ -23,6 +25,29 @@ function primaryRole(user: UserAdmin): UserRole {
   if (user.roles.includes('admin')) return 'admin'
   if (user.roles.includes('user')) return 'user'
   return 'viewer'
+}
+
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return
+    } catch {
+      // Plain HTTP or browser policy may deny the Clipboard API; use the legacy fallback below.
+    }
+  }
+
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.append(textarea)
+  textarea.select()
+  textarea.setSelectionRange(0, text.length)
+  const copied = document.execCommand('copy')
+  textarea.remove()
+  if (!copied) throw new Error('copy command was rejected')
 }
 
 export default function AdminUsers() {
@@ -42,8 +67,8 @@ export default function AdminUsers() {
   const [createdInvite, setCreatedInvite] = useState<UserInvitationCreated | null>(null)
   const [resets, setResets] = useState<Record<number, string>>({})
 
-  async function load(): Promise<void> {
-    setLoading(true)
+  async function load(showLoading = false): Promise<void> {
+    if (showLoading) setLoading(true)
     try {
       const [userList, invitationList] = await Promise.all([listUsers(), listUserInvitations()])
       setUsers(userList)
@@ -56,7 +81,20 @@ export default function AdminUsers() {
   }
 
   useEffect(() => {
-    void load()
+    void load(true)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load()
+    }, REFRESH_INTERVAL_MS)
+    const refreshOnFocus = () => {
+      if (document.visibilityState === 'visible') void load()
+    }
+    window.addEventListener('focus', refreshOnFocus)
+    document.addEventListener('visibilitychange', refreshOnFocus)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshOnFocus)
+      document.removeEventListener('visibilitychange', refreshOnFocus)
+    }
   }, [])
 
   async function act(work: () => Promise<unknown>, success: string): Promise<void> {
@@ -114,7 +152,7 @@ export default function AdminUsers() {
   async function copyInvitationUrl(): Promise<void> {
     if (!createdInvite) return
     try {
-      await navigator.clipboard.writeText(createdInvite.registration_url)
+      await copyText(createdInvite.registration_url)
       setMessage({ kind: 'info', text: 'Invitation URL copied.' })
     } catch (error) {
       setMessage({ kind: 'error', text: `Could not copy automatically: ${errorMessage(error)}` })
@@ -151,7 +189,8 @@ export default function AdminUsers() {
       <section className="card">
         <h3 style={{ marginTop: 0 }}>Invite a user</h3>
         <p className="muted">
-          The recipient chooses a username and password. Email, display name and role are fixed by this invitation.
+          The recipient chooses a username and password. Email, display name and role are fixed by this
+          invitation. TargetHub records the e-mail but does not send an e-mail; copy the URL and share it.
         </p>
         <form onSubmit={(event) => void invite(event)} className="grid three" aria-label="invitation form">
           <label><span className="muted">Email *</span>
@@ -189,7 +228,10 @@ export default function AdminUsers() {
 
       <section className="card">
         <div className="page-head">
-          <h3 style={{ margin: 0 }}>Invitations ({invitations.length})</h3>
+          <div>
+            <h3 style={{ margin: 0 }}>Invitations ({invitations.length})</h3>
+            <span className="muted small">Auto-refreshes every 15 seconds.</span>
+          </div>
           <button className="button ghost" onClick={() => void load()} disabled={loading || busy}>
             {loading ? 'Loading…' : 'Refresh'}
           </button>
@@ -226,7 +268,10 @@ export default function AdminUsers() {
 
       <section className="card">
         <div className="page-head">
-          <h3 style={{ margin: 0 }}>Users ({users.length})</h3>
+          <div>
+            <h3 style={{ margin: 0 }}>Users ({users.length})</h3>
+            <span className="muted small">Auto-refreshes every 15 seconds and on tab focus.</span>
+          </div>
           <button className="button ghost" onClick={() => void load()} disabled={loading || busy}>{loading ? 'Loading…' : 'Refresh'}</button>
         </div>
         <div className="table-wrap">
