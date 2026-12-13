@@ -6,25 +6,40 @@ import { useAuth } from '../services/auth'
 import type { UserInvitationPublic } from '../services/types'
 import { errorMessage } from '../utils/ui'
 
+function readInvitationToken(value: string): string {
+  const input = value.trim()
+  if (!input) return ''
+  try {
+    return new URL(input).searchParams.get('token') ?? ''
+  } catch {
+    return input.startsWith('thi_') ? input : ''
+  }
+}
+
 export default function Register() {
   const auth = useAuth()
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const token = searchParams.get('token') ?? ''
+  const [invitationLink, setInvitationLink] = useState('')
   const [invitation, setInvitation] = useState<UserInvitationPublic | null>(null)
   const [loading, setLoading] = useState(Boolean(token))
   const [submitting, setSubmitting] = useState(false)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [passwordConfirmation, setPasswordConfirmation] = useState('')
-  const [message, setMessage] = useState<string | null>(
-    token ? null : 'This registration link does not include an invitation token.',
-  )
+  const [message, setMessage] = useState<string | null>(null)
   const [accountCreated, setAccountCreated] = useState(false)
 
   useEffect(() => {
-    if (!token) return
+    if (!token) {
+      setLoading(false)
+      return
+    }
     let cancelled = false
+    setInvitation(null)
+    setLoading(true)
+    setMessage(null)
     inspectInvitation(token)
       .then((result) => {
         if (!cancelled) setInvitation(result)
@@ -39,6 +54,16 @@ export default function Register() {
       cancelled = true
     }
   }, [token])
+
+  function continueWithInvitation(event: React.FormEvent): void {
+    event.preventDefault()
+    const nextToken = readInvitationToken(invitationLink)
+    if (!nextToken) {
+      setMessage('Paste the complete invitation URL supplied by your administrator.')
+      return
+    }
+    setSearchParams({ token: nextToken })
+  }
 
   async function submit(event: React.FormEvent): Promise<void> {
     event.preventDefault()
@@ -68,6 +93,26 @@ export default function Register() {
     <div className="card" style={{ maxWidth: 560, margin: '0 auto' }}>
       <h2 className="page-title">Create your TargetHub account</h2>
       <p className="muted">Registration is invitation-only. The role and profile below are set by your administrator.</p>
+      {!invitation && !loading && !accountCreated && (
+        <form onSubmit={continueWithInvitation} className="grid" aria-label="invitation link form">
+          <label>
+            <span className="muted">Invitation URL</span>
+            <input
+              className="input"
+              value={invitationLink}
+              onChange={(event) => setInvitationLink(event.target.value)}
+              placeholder="Paste the complete URL sent by your administrator"
+              autoComplete="url"
+              required
+            />
+          </label>
+          <button className="button" type="submit">Continue</button>
+          <p className="muted small">
+            The invitation URL contains the one-time token. You do not need to extract or paste the token
+            separately.
+          </p>
+        </form>
+      )}
       {loading && <div className="feedback info">Checking invitation…</div>}
       {message && <div className={`feedback ${accountCreated ? 'info' : 'error'}`} role="alert">{message}</div>}
       {invitation && !accountCreated && (
