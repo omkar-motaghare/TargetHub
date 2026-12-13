@@ -50,6 +50,8 @@ TargetHub is an internal product. Each engineering team installs, operates and m
 - Explicit support matrix and lifecycle policy.
 - Upgrade/rollback orchestration.
 - Disk, log, artifact and transcript retention safeguards.
+- Gateway Agent profile for fail-closed network isolation: session-scoped SSH/Telnet/SFTP,
+  controlled FTP passive-port proxying, local IP/port allowlists, firewall admission and cleanup.
 - Pre-logon unattended Windows runtime qualification.
 - Optional SSO through Microsoft Entra ID/OIDC and LDAP.
 - Timed serial-session replay.
