@@ -11,6 +11,7 @@ import {
 } from '../../services/api'
 import { useAuth } from '../../services/auth'
 import { ROLES, type UserAdmin, type UserInvitation, type UserInvitationCreated, type UserRole } from '../../services/types'
+import { passwordPolicyMessage } from '../../utils/password'
 import { errorMessage, relativeTime } from '../../utils/ui'
 
 const REFRESH_INTERVAL_MS = 15_000
@@ -66,6 +67,7 @@ export default function AdminUsers() {
   })
   const [createdInvite, setCreatedInvite] = useState<UserInvitationCreated | null>(null)
   const [resets, setResets] = useState<Record<number, string>>({})
+  const directPasswordError = passwordPolicyMessage(draft.password)
 
   async function load(showLoading = false): Promise<void> {
     if (showLoading) setLoading(true)
@@ -173,15 +175,18 @@ export default function AdminUsers() {
             <input className="input" value={draft.display_name} onChange={(e) => setDraft({ ...draft, display_name: e.target.value })} /></label>
           <label><span className="muted">Email</span>
             <input className="input" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></label>
-          <label><span className="muted">Initial password * (min. 8)</span>
-            <input className="input" type="password" value={draft.password} required minLength={8} autoComplete="new-password"
+          <label><span className="muted">Initial password *</span>
+            <input className="input" type="password" value={draft.password} required minLength={8} maxLength={256} autoComplete="new-password"
               onChange={(e) => setDraft({ ...draft, password: e.target.value })} /></label>
+          <p className="muted small wide">At least 8 characters, uppercase, number and special character. Quotes are accepted.</p>
           <label><span className="muted">Role</span>
             <select className="select" value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as UserRole })}>
               {ROLES.map((role) => <option key={role} value={role}>{role} — {ROLE_HELP[role]}</option>)}
             </select></label>
           <div style={{ display: 'flex', alignItems: 'end' }}>
-            <button className="button" type="submit" disabled={busy}>Create user</button>
+            <span title={directPasswordError || undefined}>
+              <button className="button" type="submit" disabled={busy || directPasswordError !== null}>Create user</button>
+            </span>
           </div>
         </form>
       </section>
@@ -306,16 +311,19 @@ export default function AdminUsers() {
                     <td>{user.last_login_at ? relativeTime(user.last_login_at) : 'never'}</td>
                     <td>
                       <div className="toolbar">
-                        <input className="input narrow" type="password" placeholder="new password" autoComplete="new-password"
+                        <input className="input narrow" type="password" placeholder="new password" maxLength={256} autoComplete="new-password"
                           aria-label={`new password for ${user.username}`} value={resets[user.id] || ''}
                           onChange={(e) => setResets({ ...resets, [user.id]: e.target.value })} />
-                        <button className="button ghost" type="button" disabled={busy || (resets[user.id] || '').length < 8}
-                          onClick={() => void act(async () => {
-                            await updateUser(user.id, { password: resets[user.id] })
-                            setResets({ ...resets, [user.id]: '' })
-                          }, `Password for ${user.username} reset; their sessions were signed out.`)}>
-                          Set
-                        </button>
+                        <span title={passwordPolicyMessage(resets[user.id] || '') || undefined}>
+                          <button className="button ghost" type="button"
+                            disabled={busy || passwordPolicyMessage(resets[user.id] || '') !== null}
+                            onClick={() => void act(async () => {
+                              await updateUser(user.id, { password: resets[user.id] })
+                              setResets({ ...resets, [user.id]: '' })
+                            }, `Password for ${user.username} reset; their sessions were signed out.`)}>
+                            Set
+                          </button>
+                        </span>
                       </div>
                     </td>
                     <td>

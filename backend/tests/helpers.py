@@ -21,7 +21,7 @@ from app.main import app
 from app.models.base import Base
 
 BOOTSTRAP_TOKEN = "test-bootstrap-token"
-ADMIN = ("admin", "admin12345")
+ADMIN = ("admin", "Admin12345!")
 
 
 @contextlib.contextmanager
@@ -69,7 +69,7 @@ def bootstrap(client: TestClient) -> str:
     return login(client, *ADMIN)
 
 
-def create_user(client, admin_token, username, password="user12345", roles=None) -> str:
+def create_user(client, admin_token, username, password="User12345!", roles=None) -> str:
     response = client.post(
         "/api/v1/auth/users",
         json={"username": username, "password": password, "roles": roles or ["user"]},

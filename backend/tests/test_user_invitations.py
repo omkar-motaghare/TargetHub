@@ -61,13 +61,13 @@ def test_invitation_management_requires_admin(tmp_path, monkeypatch):
         admin = bootstrap(client)
         ordinary = client.post(
             "/api/v1/auth/users",
-            json={"username": "ordinary", "password": "ordinary123", "roles": ["user"]},
+            json={"username": "ordinary", "password": "Ordinary123!", "roles": ["user"]},
             headers=auth(admin),
         )
         assert ordinary.status_code == 200
         login = client.post(
             "/api/v1/auth/token",
-            data={"username": "ordinary", "password": "ordinary123"},
+            data={"username": "ordinary", "password": "Ordinary123!"},
         ).json()["access_token"]
         body = {
             "email": "denied@example.com",
@@ -94,7 +94,7 @@ def test_public_inspect_and_accept_apply_locked_scope(tmp_path, monkeypatch):
 
         registered = client.post(
             "/api/v1/auth/register",
-            json={"token": created["token"], "username": "new_user", "password": "strongpass123"},
+            json={"token": created["token"], "username": "new_user", "password": "Strongpass123!"},
         )
         assert registered.status_code == 201
         assert registered.json()["roles"] == ["viewer"]
@@ -102,7 +102,7 @@ def test_public_inspect_and_accept_apply_locked_scope(tmp_path, monkeypatch):
         assert registered.json()["display_name"] == "New User"
         assert client.post(
             "/api/v1/auth/register",
-            json={"token": created["token"], "username": "other_user", "password": "strongpass123"},
+            json={"token": created["token"], "username": "other_user", "password": "Strongpass123!"},
         ).status_code == 410
 
 
@@ -119,7 +119,7 @@ def test_invitation_acceptance_is_race_safe(tmp_path, monkeypatch):
                 json={
                     "token": created["token"],
                     "username": username,
-                    "password": "strongpass123",
+                    "password": "Strongpass123!",
                 },
             ).status_code
 
@@ -136,7 +136,7 @@ def test_invalid_registration_does_not_consume_invitation(tmp_path, monkeypatch)
         created = _create_invitation(client, admin)
         bad_username = client.post(
             "/api/v1/auth/register",
-            json={"token": created["token"], "username": "not valid", "password": "strongpass123"},
+            json={"token": created["token"], "username": "not valid", "password": "Strongpass123!"},
         )
         assert bad_username.status_code == 400
         inspected = client.get(
@@ -180,7 +180,7 @@ def test_registration_is_rate_limited(tmp_path, monkeypatch):
                 json={
                     "token": "thi_" + "x" * 40,
                     "username": "candidate",
-                    "password": "strongpass123",
+                    "password": "Strongpass123!",
                 },
             )
             assert response.status_code == 410
@@ -189,7 +189,7 @@ def test_registration_is_rate_limited(tmp_path, monkeypatch):
             json={
                 "token": "thi_" + "x" * 40,
                 "username": "candidate",
-                "password": "strongpass123",
+                "password": "Strongpass123!",
             },
         )
         assert limited.status_code == 429
@@ -202,7 +202,7 @@ def test_invitation_lifecycle_is_audited(tmp_path, monkeypatch):
         accepted = _create_invitation(client, admin, email="accepted@example.com")
         client.post(
             "/api/v1/auth/register",
-            json={"token": accepted["token"], "username": "accepted_user", "password": "strongpass123"},
+            json={"token": accepted["token"], "username": "accepted_user", "password": "Strongpass123!"},
         )
         revoked = _create_invitation(client, admin, email="audit-revoked@example.com")
         client.delete(f"/api/v1/auth/invitations/{revoked['id']}", headers=auth(admin))

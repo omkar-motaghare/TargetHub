@@ -227,14 +227,14 @@ def agent_config(lab: Lab, token: str) -> dict:
 def test_full_lab_flow(lab: Lab):
     # --- hub bootstrap, users, enrollment
     boot = lab.call("POST", "/auth/bootstrap", json={
-        "username": "admin", "password": "admin-e2e-pass", "bootstrap_token": BOOTSTRAP_TOKEN})
+        "username": "admin", "password": "Admin-e2e1!", "bootstrap_token": BOOTSTRAP_TOKEN})
     assert boot.status_code in (200, 201), boot.text
-    admin = lab.login("admin", "admin-e2e-pass")
+    admin = lab.login("admin", "Admin-e2e1!")
     for name in ("alice", "bob"):
         created = lab.call("POST", "/auth/users", admin,
-                           json={"username": name, "password": f"{name}-e2e-pass", "roles": ["user"]})
+                           json={"username": name, "password": f"{name.title()}-e2e1!", "roles": ["user"]})
         assert created.status_code == 200, created.text
-    alice, bob = lab.login("alice", "alice-e2e-pass"), lab.login("bob", "bob-e2e-pass")
+    alice, bob = lab.login("alice", "Alice-e2e1!"), lab.login("bob", "Bob-e2e1!")
 
     enrollment = lab.call("POST", "/agents/enrollments", admin, json={"agent_name": "e2e-pi"}).json()
     assert "sha256sum -c" in enrollment["install_command"]

@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { inspectInvitation, registerWithInvitation } from '../services/api'
 import { useAuth } from '../services/auth'
 import type { UserInvitationPublic } from '../services/types'
+import { passwordPolicyMessage } from '../utils/password'
 import { errorMessage } from '../utils/ui'
 
 function readInvitationToken(value: string): string {
@@ -67,6 +68,11 @@ export default function Register() {
 
   async function submit(event: React.FormEvent): Promise<void> {
     event.preventDefault()
+    const policyMessage = passwordPolicyMessage(password)
+    if (policyMessage) {
+      setMessage(policyMessage)
+      return
+    }
     if (password !== passwordConfirmation) {
       setMessage('Passwords do not match.')
       return
@@ -127,8 +133,10 @@ export default function Register() {
             </label>
             <label>
               <span className="muted">Password (min. 8 characters)</span>
-              <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+              <input className="input" type="password" aria-label="Password (min. 8 characters)"
+                value={password} onChange={(event) => setPassword(event.target.value)}
                 required minLength={8} maxLength={256} autoComplete="new-password" />
+              <span className="muted small">At least 8 characters, uppercase, number and special character.</span>
             </label>
             <label>
               <span className="muted">Confirm password</span>

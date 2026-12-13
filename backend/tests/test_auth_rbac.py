@@ -43,14 +43,14 @@ def client(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def bootstrap_admin(client, username="admin", password="admin12345", token=BOOTSTRAP_TOKEN):
+def bootstrap_admin(client, username="admin", password="Admin12345!", token=BOOTSTRAP_TOKEN):
     return client.post(
         "/api/v1/auth/bootstrap",
         json={"username": username, "password": password, "bootstrap_token": token},
     )
 
 
-def login(client, username, password="user12345"):
+def login(client, username, password="User12345!"):
     response = client.post(
         "/api/v1/auth/token",
         data={"username": username, "password": password, "grant_type": ""},
@@ -63,7 +63,7 @@ def auth_headers(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def create_user(client, admin_token, username, password="user12345", roles=None):
+def create_user(client, admin_token, username, password="User12345!", roles=None):
     response = client.post(
         "/api/v1/auth/users",
         json={"username": username, "password": password, "roles": roles or ["user"]},
@@ -76,7 +76,7 @@ def create_user(client, admin_token, username, password="user12345", roles=None)
 @pytest.fixture
 def admin_token(client):
     bootstrap_admin(client)
-    return login(client, "admin", "admin12345")
+    return login(client, "admin", "Admin12345!")
 
 
 # --- Bootstrap policy -------------------------------------------------------
@@ -140,7 +140,7 @@ def test_ordinary_user_cannot_create_user(client, admin_token):
     alice_token = login(client, "alice")
     response = client.post(
         "/api/v1/auth/users",
-        json={"username": "bob", "password": "user12345", "roles": ["user"]},
+        json={"username": "bob", "password": "User12345!", "roles": ["user"]},
         headers=auth_headers(alice_token),
     )
     assert response.status_code == 403
@@ -151,11 +151,25 @@ def test_admin_can_create_user(client, admin_token):
     assert body["username"] == "carol"
 
 
+@pytest.mark.parametrize(
+    "password",
+    ["lowercase1!", "Short1!", "NoNumberSpecial!", "NoSpecial123"],
+)
+def test_password_policy_rejects_missing_required_character(password):
+    with pytest.raises(ValueError, match="password must"):
+        AuthService.validate_password(password)
+
+
+@pytest.mark.parametrize("password", ["Valid123'", 'Valid123"', "Valid123!"])
+def test_password_policy_accepts_quotes_and_other_special_characters(password):
+    AuthService.validate_password(password)
+
+
 def test_duplicate_username_is_400(client, admin_token):
     create_user(client, admin_token, "dave")
     response = client.post(
         "/api/v1/auth/users",
-        json={"username": "dave", "password": "user12345", "roles": ["user"]},
+        json={"username": "dave", "password": "User12345!", "roles": ["user"]},
         headers=auth_headers(admin_token),
     )
     assert response.status_code == 400
@@ -178,16 +192,16 @@ def test_ordinary_user_cannot_list_users(client, admin_token):
 
 
 def test_admin_can_update_user_roles_and_password(client, admin_token):
-    created = create_user(client, admin_token, "role_update_user", password="firstpass123", roles=["user"])
+    created = create_user(client, admin_token, "role_update_user", password="Firstpass123!", roles=["user"])
     response = client.put(
         f"/api/v1/auth/users/{created['id']}",
-        json={"roles": ["admin", "user"], "password": "changedpass456"},
+        json={"roles": ["admin", "user"], "password": "Changedpass456!"},
         headers=auth_headers(admin_token),
     )
     assert response.status_code == 200
     assert sorted(response.json()["roles"]) == ["admin", "user"]
 
-    promoted_token = login(client, "role_update_user", "changedpass456")
+    promoted_token = login(client, "role_update_user", "Changedpass456!")
     audit_access = client.get("/api/v1/audit", headers=auth_headers(promoted_token))
     assert audit_access.status_code == 200
 
@@ -217,7 +231,7 @@ def test_cannot_delete_last_admin_user(client, admin_token):
 
 
 def test_admin_cannot_delete_currently_authenticated_user(client, admin_token):
-    create_user(client, admin_token, "second_admin", password="second12345", roles=["admin"])
+    create_user(client, admin_token, "second_admin", password="Second12345!", roles=["admin"])
     response = client.delete("/api/v1/auth/users/1", headers=auth_headers(admin_token))
     assert response.status_code == 400
 
@@ -706,11 +720,11 @@ def test_metrics_reject_non_admin_and_unset_token(client, admin_token, monkeypat
     monkeypatch.setattr(settings, "metrics_token", None)
     created = client.post(
         "/api/v1/auth/users",
-        json={"username": "bob", "password": "bob-password-123", "roles": ["user"]},
+        json={"username": "bob", "password": "Bob-password123!", "roles": ["user"]},
         headers=auth_headers(admin_token),
     )
     assert created.status_code == 200, created.text
-    bob_token = login(client, "bob", "bob-password-123")
+    bob_token = login(client, "bob", "Bob-password123!")
 
     assert client.get("/metrics", headers=auth_headers(bob_token)).status_code == 401
     assert client.get("/metrics", headers=auth_headers("")).status_code == 401
@@ -783,7 +797,7 @@ def test_login_locks_out_after_repeated_failures(client, monkeypatch):
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) >= 1
     # The correct password is refused too while locked out.
-    assert failed_login(client, password="admin12345").status_code == 429
+    assert failed_login(client, password="Admin12345!").status_code == 429
 
 
 def test_lockout_is_per_username_and_success_resets_counter(client, monkeypatch):
@@ -791,7 +805,7 @@ def test_lockout_is_per_username_and_success_resets_counter(client, monkeypatch)
     bootstrap_admin(client)
     for _ in range(2):
         assert failed_login(client).status_code == 401
-    assert failed_login(client, password="admin12345").status_code == 200
+    assert failed_login(client, password="Admin12345!").status_code == 200
     # Counter was reset, so two more failures do not lock the account.
     assert [failed_login(client).status_code for _ in range(2)] == [401, 401]
     # Another username from the same IP is unaffected.

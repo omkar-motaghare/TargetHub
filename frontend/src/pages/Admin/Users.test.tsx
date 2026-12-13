@@ -73,6 +73,24 @@ describe('Admin users invitations', () => {
     await waitFor(() => expect(api.revokeUserInvitation).toHaveBeenCalledWith('inv-1'))
   })
 
+  it('keeps password reset disabled and explains the unmet policy on hover', async () => {
+    vi.mocked(api.listUsers).mockResolvedValue([{
+      id: 2,
+      username: 'alice',
+      roles: ['user'],
+      created_at: null,
+    }])
+    render(<AdminUsers />)
+    const input = await screen.findByLabelText('new password for alice')
+    fireEvent.change(input, { target: { value: 'short' } })
+    const setButton = screen.getByRole('button', { name: 'Set' })
+    expect(setButton).toBeDisabled()
+    expect(setButton.parentElement).toHaveAttribute(
+      'title',
+      expect.stringMatching(/at least 8 characters.*uppercase.*number.*special character/i),
+    )
+  })
+
   it('falls back to document copy on plain HTTP', async () => {
     const writeText = vi.fn(async () => Promise.reject(new Error('denied')))
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })

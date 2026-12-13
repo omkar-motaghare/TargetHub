@@ -7,6 +7,8 @@ If you receive an invitation, open it, check the locked e-mail, display name and
 username and password. A registration link works once and cannot be used after it is accepted, revoked or
 expired; ask the administrator for a new invitation if that happens. Accounts created directly by an admin
 have a temporary password that should be changed under **Account** after the first sign-in.
+Passwords must be at least 8 characters and include an uppercase letter, a number and a special
+character. Single and double quotes are accepted.
 
 TargetHub does not send the invitation by e-mail. Your administrator copies the URL and sends it through
 an approved team channel. Keep the URL private because anyone holding it can accept that specific

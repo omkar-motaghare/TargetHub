@@ -24,7 +24,7 @@ from app.services.auth_service import AuthService
 def _password(args: argparse.Namespace) -> tuple[str, bool]:
     if getattr(args, "password_stdin", False):
         return sys.stdin.readline().rstrip("\n"), False
-    return secrets.token_urlsafe(12), True
+    return f"A1!{secrets.token_urlsafe(12)}", True
 
 
 def main(argv: list[str] | None = None) -> int:

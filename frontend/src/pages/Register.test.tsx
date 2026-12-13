@@ -47,10 +47,10 @@ describe('Register', () => {
     expect(screen.getByText('viewer')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } })
     fireEvent.change(screen.getByLabelText('Password (min. 8 characters)'), {
-      target: { value: 'strongpass123' },
+      target: { value: 'Strongpass123!' },
     })
     fireEvent.change(screen.getByLabelText('Confirm password'), {
-      target: { value: 'strongpass123' },
+      target: { value: 'Strongpass123!' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
 
@@ -58,10 +58,10 @@ describe('Register', () => {
       expect(api.registerWithInvitation).toHaveBeenCalledWith({
         token: 'thi_secret',
         username: 'alice',
-        password: 'strongpass123',
+        password: 'Strongpass123!',
       }),
     )
-    expect(auth.login).toHaveBeenCalledWith('alice', 'strongpass123')
+    expect(auth.login).toHaveBeenCalledWith('alice', 'Strongpass123!')
   })
 
   it('rejects a password confirmation mismatch without accepting the invitation', async () => {
@@ -73,10 +73,10 @@ describe('Register', () => {
     await screen.findByText('alice@example.com')
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } })
     fireEvent.change(screen.getByLabelText('Password (min. 8 characters)'), {
-      target: { value: 'strongpass123' },
+      target: { value: 'Strongpass123!' },
     })
     fireEvent.change(screen.getByLabelText('Confirm password'), {
-      target: { value: 'different123' },
+      target: { value: 'Different123!' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
     expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument()

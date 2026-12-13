@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 
 import { ApiError, changePassword } from '../services/api'
+import { passwordPolicyMessage } from '../utils/password'
 import { errorMessage } from '../utils/ui'
 
 type Props = {
@@ -24,8 +25,9 @@ export default function ChangePasswordForm({ initialUsername = '', lockUsername 
     event.preventDefault()
     setMessage(null)
 
-    if (newPassword.length < 8) {
-      setMessage('New password must be at least 8 characters.')
+    const policyMessage = passwordPolicyMessage(newPassword)
+    if (policyMessage) {
+      setMessage(policyMessage)
       return
     }
     if (newPassword !== confirmPassword) {
@@ -94,12 +96,15 @@ export default function ChangePasswordForm({ initialUsername = '', lockUsername 
           <input
             className="input"
             type="password"
+            aria-label="New password"
             value={newPassword}
             onChange={(event) => setNewPassword(event.target.value)}
             required
             minLength={8}
+            maxLength={256}
             autoComplete="new-password"
           />
+          <span className="muted small">At least 8 characters, uppercase, number and special character.</span>
         </label>
       </div>
       <div className="grid" style={{ marginTop: '0.8rem' }}>
@@ -112,6 +117,7 @@ export default function ChangePasswordForm({ initialUsername = '', lockUsername 
             onChange={(event) => setConfirmPassword(event.target.value)}
             required
             minLength={8}
+            maxLength={256}
             autoComplete="new-password"
           />
         </label>

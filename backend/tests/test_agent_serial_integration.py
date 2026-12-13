@@ -19,7 +19,7 @@ from app.models.base import Base
 BOOTSTRAP_TOKEN = "test-bootstrap-token"
 
 
-def bootstrap_admin(client, username="admin", password="admin12345", token=BOOTSTRAP_TOKEN):
+def bootstrap_admin(client, username="admin", password="Admin12345!", token=BOOTSTRAP_TOKEN):
     return client.post(
         "/api/v1/auth/bootstrap",
         json={"username": username, "password": password, "bootstrap_token": token},
@@ -39,7 +39,7 @@ def auth_headers(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def create_user(client, admin_token, username, password="user12345", roles=None):
+def create_user(client, admin_token, username, password="User12345!", roles=None):
     response = client.post(
         "/api/v1/auth/users",
         json={"username": username, "password": password, "roles": roles or ["user"]},
@@ -192,9 +192,9 @@ def test_serial_session_operations_flow_through_agent_poll_protocol(tmp_path, mo
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as client:
         bootstrap_admin(client)
-        admin_token = login(client, "admin", "admin12345")
+        admin_token = login(client, "admin", "Admin12345!")
         create_user(client, admin_token, "serial_user")
-        user_token = login(client, "serial_user", "user12345")
+        user_token = login(client, "serial_user", "User12345!")
         session_id, _reservation_id, agent_id, credential = _create_serial_session(
             client,
             admin_token,
@@ -260,11 +260,11 @@ def test_serial_operation_rejects_disabled_or_non_owner_paths(tmp_path, monkeypa
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as client:
         bootstrap_admin(client)
-        admin_token = login(client, "admin", "admin12345")
+        admin_token = login(client, "admin", "Admin12345!")
         create_user(client, admin_token, "owner")
         create_user(client, admin_token, "intruder")
-        owner_token = login(client, "owner", "user12345")
-        intruder_token = login(client, "intruder", "user12345")
+        owner_token = login(client, "owner", "User12345!")
+        intruder_token = login(client, "intruder", "User12345!")
         session_id, _reservation_id, agent_id, credential = _create_serial_session(
             client,
             admin_token,
@@ -325,9 +325,9 @@ def test_releasing_reservation_closes_session_and_blocks_serial_access(tmp_path,
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as client:
         bootstrap_admin(client)
-        admin_token = login(client, "admin", "admin12345")
+        admin_token = login(client, "admin", "Admin12345!")
         create_user(client, admin_token, "serial_user")
-        user_token = login(client, "serial_user", "user12345")
+        user_token = login(client, "serial_user", "User12345!")
         session_id, reservation_id, agent_id, credential = _create_serial_session(
             client,
             admin_token,

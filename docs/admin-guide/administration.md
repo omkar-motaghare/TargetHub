@@ -40,6 +40,8 @@ focus, in addition to the manual **Refresh** buttons.
 - **Disable** a user instead of deleting them when someone leaves. They are signed out immediately
   (access and refresh tokens and API tokens stop working) and their history stays intact.
 - **Reset password** sets a new temporary password and signs the user out everywhere.
+- Passwords must be at least 8 characters and include an uppercase letter, a number and a special
+  character. Quotes and other punctuation are accepted.
 - Login, password change and bootstrap are rate limited per IP (`AUTH_MAX_FAILURES`,
   `AUTH_FAILURE_WINDOW_SECONDS`). Invitation registration attempts are also rate limited
   (`REGISTRATION_MAX_ATTEMPTS`, `REGISTRATION_WINDOW_SECONDS`).

@@ -19,7 +19,7 @@ def _login(client, username, password):
 def test_login_returns_refresh_token_that_rotates(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         bootstrap(client)
-        pair = _login(client, "admin", "admin12345")
+        pair = _login(client, "admin", "Admin12345!")
         assert pair["refresh_token"].startswith("thr_") and pair["expires_in"] == 900
 
         rotated = client.post("/api/v1/auth/refresh", json={"refresh_token": pair["refresh_token"]})
@@ -32,7 +32,7 @@ def test_login_returns_refresh_token_that_rotates(tmp_path, monkeypatch):
 def test_reusing_a_rotated_refresh_token_revokes_the_whole_family(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         bootstrap(client)
-        first = _login(client, "admin", "admin12345")["refresh_token"]
+        first = _login(client, "admin", "Admin12345!")["refresh_token"]
         second = client.post("/api/v1/auth/refresh", json={"refresh_token": first}).json()["refresh_token"]
         replay = client.post("/api/v1/auth/refresh", json={"refresh_token": first})
         assert replay.status_code == 401
@@ -43,7 +43,7 @@ def test_reusing_a_rotated_refresh_token_revokes_the_whole_family(tmp_path, monk
 def test_logout_revokes_refresh_token(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         bootstrap(client)
-        pair = _login(client, "admin", "admin12345")
+        pair = _login(client, "admin", "Admin12345!")
         assert client.post("/api/v1/auth/logout", json={"refresh_token": pair["refresh_token"]}).status_code == 204
         assert client.post("/api/v1/auth/refresh", json={"refresh_token": pair["refresh_token"]}).status_code == 401
 
@@ -59,15 +59,15 @@ def test_logout_all_invalidates_existing_access_tokens(tmp_path, monkeypatch):
 def test_password_change_signs_out_other_logins(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)
-        pair = _login(client, "admin", "admin12345")
+        pair = _login(client, "admin", "Admin12345!")
         changed = client.post(
             "/api/v1/auth/change-password",
-            json={"username": "admin", "current_password": "admin12345", "new_password": "brand-new-pass"},
+            json={"username": "admin", "current_password": "Admin12345!", "new_password": "Brand-new1!"},
         )
         assert changed.status_code == 204
         assert client.get("/api/v1/auth/me", headers=auth(admin)).status_code == 401
         assert client.post("/api/v1/auth/refresh", json={"refresh_token": pair["refresh_token"]}).status_code == 401
-        _login(client, "admin", "brand-new-pass")
+        _login(client, "admin", "Brand-new1!")
 
 
 def test_disabled_user_cannot_log_in_or_use_tokens(tmp_path, monkeypatch):
@@ -78,7 +78,7 @@ def test_disabled_user_cannot_log_in_or_use_tokens(tmp_path, monkeypatch):
         disabled = client.put(f"/api/v1/auth/users/{users['alice']['id']}", json={"is_active": False}, headers=auth(admin))
         assert disabled.status_code == 200 and disabled.json()["is_active"] is False
         assert client.get("/api/v1/auth/me", headers=auth(alice)).status_code == 401
-        assert client.post("/api/v1/auth/token", data={"username": "alice", "password": "user12345"}).status_code == 401
+        assert client.post("/api/v1/auth/token", data={"username": "alice", "password": "User12345!"}).status_code == 401
 
 
 def test_last_admin_cannot_be_disabled(tmp_path, monkeypatch):
@@ -144,15 +144,15 @@ def test_unknown_roles_and_bad_usernames_are_rejected(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)
         bad_role = client.post(
-            "/api/v1/auth/users", json={"username": "eve", "password": "user12345", "roles": ["root"]}, headers=auth(admin)
+            "/api/v1/auth/users", json={"username": "eve", "password": "User12345!", "roles": ["root"]}, headers=auth(admin)
         )
         assert bad_role.status_code == 400 and "unknown role" in bad_role.json()["detail"]
         bad_name = client.post(
-            "/api/v1/auth/users", json={"username": "a b c", "password": "user12345"}, headers=auth(admin)
+            "/api/v1/auth/users", json={"username": "a b c", "password": "User12345!"}, headers=auth(admin)
         )
         assert bad_name.status_code == 400
         create_user(client, admin, "Dana")
-        dup = client.post("/api/v1/auth/users", json={"username": "dana", "password": "user12345"}, headers=auth(admin))
+        dup = client.post("/api/v1/auth/users", json={"username": "dana", "password": "User12345!"}, headers=auth(admin))
         assert dup.status_code == 400
 
 

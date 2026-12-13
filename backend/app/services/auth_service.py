@@ -99,6 +99,15 @@ class AuthService:
             raise ValueError("password must be at least 8 characters")
         if len(password) > 256:
             raise ValueError("password must be at most 256 characters")
+        missing: list[str] = []
+        if not any(character.isupper() for character in password):
+            missing.append("one uppercase letter")
+        if not any(character.isdigit() for character in password):
+            missing.append("one number")
+        if not any(not character.isalnum() and not character.isspace() for character in password):
+            missing.append("one special character")
+        if missing:
+            raise ValueError(f"password must contain at least {' and '.join(missing)}")
         if username and password.lower() == username.lower():
             raise ValueError("password must not equal the username")
 

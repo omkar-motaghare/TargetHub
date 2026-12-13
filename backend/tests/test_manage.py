@@ -23,7 +23,7 @@ def test_manage_commands(tmp_path, monkeypatch, capsys):
         login = client.post("/api/v1/auth/token", data={"username": "alice", "password": password})
         assert login.status_code == 200
 
-        monkeypatch.setattr("sys.stdin", io.StringIO("chosen-pass-123\n"))
+        monkeypatch.setattr("sys.stdin", io.StringIO("Chosen-pass123!\n"))
         assert manage.main(["create-admin", "ops", "--password-stdin"]) == 0
         with db_factory() as db:
             assert db.query(User).filter_by(username="ops").one().role_list == ["admin"]

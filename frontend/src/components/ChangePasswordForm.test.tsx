@@ -22,10 +22,23 @@ it('shows an incorrect-current-password message without session-expiry wording',
   )
   render(<ChangePasswordForm initialUsername="alice" />)
   fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'wrong' } })
-  fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'new-password-123' } })
-  fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'new-password-123' } })
+  fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'New-password123!' } })
+  fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'New-password123!' } })
   fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
 
   expect(await screen.findByText('Incorrect username or current password')).toBeInTheDocument()
   expect(screen.queryByText(/session expired/i)).not.toBeInTheDocument()
+})
+
+it('explains every missing password-policy requirement', async () => {
+  render(<ChangePasswordForm initialUsername="alice" />)
+  fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'Current123!' } })
+  fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'lower' } })
+  fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'lower' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+
+  expect(
+    await screen.findByText(/at least 8 characters, an uppercase letter, a number, a special character/i),
+  ).toBeInTheDocument()
+  expect(api.changePassword).not.toHaveBeenCalled()
 })

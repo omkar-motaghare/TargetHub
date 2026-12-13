@@ -12,7 +12,9 @@
 
 ## Accounts and tokens
 
-- Passwords: PBKDF2-SHA256, 600,000 iterations, per-user salt; older hashes are upgraded on next login.
+- Passwords: minimum 8 characters with at least one uppercase letter, number and special character;
+  single/double quotes and other punctuation are accepted. Passwords use PBKDF2-SHA256 with 600,000
+  iterations and a per-user salt; older hashes are upgraded on next login.
 - Login, password change and bootstrap are rate limited per client IP.
 - Access tokens (JWT, HS256 with `SECRET_KEY`) expire after 15 minutes. Refresh tokens rotate on every use;
   reuse of an old refresh token revokes the whole family (theft detection).
