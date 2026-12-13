@@ -5,15 +5,19 @@ import StateBadge from '../components/StateBadge'
 import Toast from '../components/Toast'
 import {
   createReservation,
+  closeSession,
+  createSession,
+  executeSessionOperation,
   getPolicy,
   joinWaitlist,
   listReservations,
+  listSessions,
   listTargets,
   releaseReservation,
   reserveAny,
 } from '../services/api'
 import { useAuth } from '../services/auth'
-import type { Reservation, ReservationPolicy, Target } from '../services/types'
+import type { Reservation, ReservationPolicy, Session, Target, TargetCapability } from '../services/types'
 import {
   capabilityModeLabel,
   errorMessage,
@@ -47,6 +51,8 @@ function ReserveDialog({
   const [startsAt, setStartsAt] = useState(toLocalInputValue(new Date()))
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sessions, setSessions] = useState<Session[]>([])
+  const [powerState, setPowerState] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const { kind, target } = dialog
 
@@ -149,18 +155,68 @@ export default function Targets() {
   const [tag, setTag] = useState('')
   const [stateFilter, setStateFilter] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sessions, setSessions] = useState<Session[]>([])
+  const [powerState, setPowerState] = useState<Record<string, string>>({})
 
   async function refresh(quiet = false): Promise<void> {
     if (!quiet) setLoading(true)
     try {
-      const [targetRows, reservationRows] = await Promise.all([listTargets(), listReservations({ status: 'active' })])
+      const [targetRows, reservationRows, sessionRows] = await Promise.all([
+        listTargets(),
+        listReservations({ status: 'active' }),
+        listSessions(),
+      ])
       setTargets(targetRows)
       setMine(reservationRows.filter((item) => item.user_id === auth.user?.username))
+      setSessions(sessionRows.filter((item) => item.user_id === auth.user?.username && item.status === 'active'))
+      void refreshPowerStates(
+        targetRows,
+        reservationRows.filter((item) => item.user_id === auth.user?.username),
+        sessionRows.filter((item) => item.user_id === auth.user?.username && item.status === 'active'),
+      )
     } catch (error) {
       setMessage({ kind: 'error', text: errorMessage(error) })
     } finally {
       setLoading(false)
     }
+  }
+
+  async function refreshPowerStates(
+    targetRows: Target[],
+    reservations: Reservation[],
+    activeSessions: Session[],
+  ): Promise<void> {
+    const checks = targetRows.map(async (target) => {
+      const reservation = reservations.find((item) => item.target_id === target.id)
+      const capability = target.capabilities.find(
+        (item) => item.enabled && (item.capability_type === 'power' || item.capability_type === 'reset'),
+      )
+      if (!reservation || !capability) return null
+      let session = activeSessions.find(
+        (item) => item.target_id === target.id && item.capability_id === capability.id,
+      )
+      let temporary = false
+      try {
+        if (!session) {
+          session = await createSession(
+            reservation.id,
+            capability.capability_type,
+            capability.id,
+          )
+          temporary = true
+        }
+        const result = await executeSessionOperation(session.id, 'status')
+        return [target.id, String(result.data?.state || result.data?.power || 'unknown')] as const
+      } catch {
+        return [target.id, 'unknown'] as const
+      } finally {
+        if (temporary && session) await closeSession(session.id).catch(() => undefined)
+      }
+    })
+    const values = (await Promise.all(checks)).filter(
+      (item): item is readonly [string, string] => item !== null,
+    )
+    setPowerState(Object.fromEntries(values))
   }
 
   useEffect(() => {
@@ -212,6 +268,54 @@ export default function Targets() {
       const reservation = await reserveAny({ tag, duration_minutes: policy?.default_duration_minutes ?? 60 })
       const target = targets.find((item) => item.id === reservation.target_id)
       setMessage({ kind: 'info', text: `Reserved ${target?.name || 'a target'} until ${prettyTime(reservation.ends_at)}.` })
+      await refresh(true)
+    } catch (error) {
+      setMessage({ kind: 'error', text: errorMessage(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function openCapability(target: Target, capability: TargetCapability): Promise<void> {
+    const reservation = mine.find((item) => item.target_id === target.id)
+    if (!reservation) return
+    setBusy(true)
+    try {
+      const existing = sessions.find(
+        (item) => item.target_id === target.id && item.capability_id === capability.id,
+      )
+      const session = existing || await createSession(
+        reservation.id,
+        capability.capability_type,
+        capability.id,
+      )
+      navigate(`/sessions/${session.id}`)
+    } catch (error) {
+      setMessage({ kind: 'error', text: errorMessage(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resetTarget(target: Target): Promise<void> {
+    const reservation = mine.find((item) => item.target_id === target.id)
+    const capability = target.capabilities.find(
+      (item) => item.enabled && (item.capability_type === 'power' || item.capability_type === 'reset'),
+    )
+    if (!reservation || !capability) return
+    if (!window.confirm(`Power-cycle ${target.name}? This will interrupt the target.`)) return
+    setBusy(true)
+    try {
+      const existing = sessions.find(
+        (item) => item.target_id === target.id && item.capability_id === capability.id,
+      )
+      const session = existing || await createSession(
+        reservation.id,
+        capability.capability_type,
+        capability.id,
+      )
+      await executeSessionOperation(session.id, 'reset')
+      setMessage({ kind: 'info', text: `${target.name} reset requested.` })
       await refresh(true)
     } catch (error) {
       setMessage({ kind: 'error', text: errorMessage(error) })
@@ -272,6 +376,9 @@ export default function Targets() {
           const state = targetState(target)
           const availability = target.availability
           const isMine = mine.some((item) => item.target_id === target.id)
+          const hasPower = target.capabilities.some(
+            (item) => item.enabled && (item.capability_type === 'power' || item.capability_type === 'reset'),
+          )
           const details: [string, string | null | undefined][] = [
             ['Vendor', target.vendor],
             ['Model', target.board_model],
@@ -290,49 +397,51 @@ export default function Targets() {
           return (
             <article key={target.id} className={`tile ${state}`} aria-label={`target ${target.name}`}>
               <header className="tile-head">
-                <div className="target-name">{target.name}</div>
+                <div>
+                  <div className="target-name">{target.name}</div>
+                  <div className="tile-availability">{status}</div>
+                </div>
                 <StateBadge state={state} />
               </header>
 
-              {target.description && <p className="muted small tile-desc">{target.description}</p>}
+              <div className="tile-power">
+                <span className="muted">Power</span>
+                <strong className={`tile-power-state ${powerState[target.id] || 'unknown'}`}>
+                  {!hasPower ? 'Not configured' :
+                    powerState[target.id] === 'on' ? 'On' :
+                    powerState[target.id] === 'off' ? 'Off' :
+                      isMine ? 'Checking…' : 'Available after reserve'}
+                </strong>
+              </div>
 
-              <dl className="tile-details">
-                {details.filter(([, value]) => value).map(([label, value]) => (
-                  <React.Fragment key={label}>
-                    <dt>{label}</dt>
-                    <dd>{value}</dd>
-                  </React.Fragment>
-                ))}
-                {(target.teams || []).length > 0 && (
-                  <>
-                    <dt>Reserved for</dt>
-                    <dd>{(target.teams || []).join(', ')}</dd>
-                  </>
+              <div className="tile-details-panel">
+                {target.description && <p className="muted small tile-desc">{target.description}</p>}
+                <dl className="tile-details">
+                  {details.filter(([, value]) => value).map(([label, value]) => (
+                    <React.Fragment key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </React.Fragment>
+                  ))}
+                  {(target.teams || []).length > 0 && (
+                    <>
+                      <dt>Reserved for</dt>
+                      <dd>{(target.teams || []).join(', ')}</dd>
+                    </>
+                  )}
+                </dl>
+                {(target.tags || []).length > 0 && (
+                  <div className="chip-row">
+                    {(target.tags || []).map((item) => <span key={item} className="chip tag">#{item}</span>)}
+                  </div>
                 )}
-              </dl>
-
-              {(target.tags || []).length > 0 && (
-                <div className="chip-row">
-                  {(target.tags || []).map((item) => (
-                    <button key={item} type="button" className={`chip tag ${tag === item ? 'active' : ''}`} onClick={() => setTag(item)}>
-                      #{item}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {(target.capabilities || []).some((capability) => capability.enabled) && (
-                <div className="chip-row">
-                  {(target.capabilities || []).filter((capability) => capability.enabled).map((capability) => (
-                    <span key={capability.id} className={`inline-note ${capability.mode === 'simulated' ? 'warn' : ''}`}
-                      title={capability.mode === 'simulated' ? 'Simulated: no real hardware behind this capability' : undefined}>
-                      {capability.name} · {capabilityModeLabel(capability)}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div className="tile-status muted">{status}</div>
+                {(target.capabilities || []).filter((capability) => capability.enabled).map((capability) => (
+                  <div key={capability.id} className="tile-capability-line">
+                    <span>{capability.name}</span>
+                    <span className="muted">{capabilityModeLabel(capability)}</span>
+                  </div>
+                ))}
+              </div>
 
               {auth.canOperate && (
                 <footer className="tile-actions">
@@ -348,7 +457,29 @@ export default function Targets() {
                   )}
                   {isMine && (
                     <>
-                      <button className="button" onClick={() => navigate('/my')}>Open</button>
+                      {(target.capabilities || [])
+                        .filter((capability) => capability.enabled &&
+                          !['power', 'reset'].includes(capability.capability_type))
+                        .map((capability) => (
+                          <button
+                            key={capability.id}
+                            className="button"
+                            disabled={busy}
+                            onClick={() => void openCapability(target, capability)}
+                          >
+                            {capability.capability_type === 'serial' ? 'Console' :
+                              capability.capability_type === 'tunnel' ? 'Connect' :
+                                capability.name}
+                          </button>
+                        ))}
+                      {(target.capabilities || []).some(
+                        (capability) => capability.enabled &&
+                          (capability.capability_type === 'power' || capability.capability_type === 'reset'),
+                      ) && (
+                        <button className="button power-action" disabled={busy} onClick={() => void resetTarget(target)}>
+                          Reset
+                        </button>
+                      )}
                       <button className="button secondary" disabled={busy} onClick={() => void release(target)}>
                         Release
                       </button>

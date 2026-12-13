@@ -31,6 +31,7 @@ describe('Targets page', () => {
       target('FIX-3', { state: 'maintenance', reason: 'cable broken' }, { status: 'maintenance', status_reason: 'cable broken' }),
     ])
     vi.mocked(api.listReservations).mockResolvedValue([])
+    vi.mocked(api.listSessions).mockResolvedValue([])
     vi.mocked(api.getPolicy).mockResolvedValue({
       max_duration_minutes: 240, max_advance_days: 30, max_active_reservations_per_user: 0, default_duration_minutes: 60,
       expiry_warning_minutes: 10, allow_extend_when_waitlisted: false, waitlist_entry_ttl_hours: 24,
@@ -50,6 +51,7 @@ describe('Targets page', () => {
       expect(tile.getByText(text)).toBeInTheDocument()
     }
     expect(tile.getByText('Free')).toBeInTheDocument()
+    expect(tile.getByText('Bench board').closest('article')?.querySelector('.tile-details-panel')).toBeInTheDocument()
     fireEvent.click(tile.getByRole('button', { name: 'Reserve' }))
     expect(await screen.findByRole('dialog', { name: 'Reserve target' })).toBeInTheDocument()
   })
@@ -58,7 +60,8 @@ describe('Targets page', () => {
     render(<MemoryRouter><Targets /></MemoryRouter>)
     expect(await screen.findByText(/Reserved by bob/)).toBeInTheDocument()
     expect(screen.getByText(/In maintenance: cable broken/)).toBeInTheDocument()
-    expect(screen.getAllByText(/Console · simulated/).length).toBe(3)
+    expect(screen.getAllByText('Console')).toHaveLength(3)
+    expect(screen.getAllByText('simulated')).toHaveLength(3)
     expect(screen.getByRole('button', { name: 'Join waitlist' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Reserve' })).toHaveLength(1)
   })
@@ -84,5 +87,33 @@ describe('Targets page', () => {
     expect(await screen.findByText(/Reserved by bob/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reserve' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Join waitlist' })).toBeNull()
+  })
+
+  it('shows power reset and capability actions only on the owner tile', async () => {
+    const owned = target('OWNED-1', { state: 'reserved', reserved_by: 'alice', reserved_until: '2030-01-01T10:00:00Z' }, {
+      capabilities: [
+        { id: 'power-1', target_id: 'OWNED-1', name: 'Power', capability_type: 'power', enabled: true, hosting: 'agent', mode: 'gpiod', created_at: '', updated_at: '' },
+        { id: 'ssh-1', target_id: 'OWNED-1', name: 'SSH', capability_type: 'tunnel', enabled: true, hosting: 'agent', mode: 'agent', created_at: '', updated_at: '' },
+      ],
+    })
+    vi.mocked(api.listTargets).mockResolvedValue([owned])
+    vi.mocked(api.listReservations).mockResolvedValue([{
+      id: 'r1', target_id: 'OWNED-1', user_id: 'alice', starts_at: '', ends_at: '2030-01-01T10:00:00Z',
+      status: 'active', released_at: null, created_at: '', updated_at: '',
+    }])
+    vi.mocked(api.listSessions).mockResolvedValue([{
+      id: 'p1', reservation_id: 'r1', target_id: 'OWNED-1', user_id: 'alice',
+      capability_type: 'power', capability_id: 'power-1', status: 'active', expires_at: '2030-01-01T10:00:00Z',
+      ended_at: null, created_at: '', updated_at: '',
+    }])
+    vi.mocked(api.executeSessionOperation).mockResolvedValue({
+      session_id: 'p1', operation: 'status', message: 'ok', data: { state: 'on' }, capability_type: 'power',
+    })
+    render(<MemoryRouter><Targets /></MemoryRouter>)
+    const tile = within(await screen.findByRole('article', { name: 'target OWNED-1' }))
+    expect(await tile.findByText('On')).toBeInTheDocument()
+    expect(tile.getByRole('button', { name: 'Reset' })).toBeInTheDocument()
+    expect(tile.getByRole('button', { name: 'Connect' })).toBeInTheDocument()
+    expect(tile.getByRole('button', { name: 'Release' })).toBeInTheDocument()
   })
 })
