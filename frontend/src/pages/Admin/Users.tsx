@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 
+import Toast from '../../components/Toast'
 import {
   createUser,
   createUserInvitation,
@@ -68,6 +69,7 @@ export default function AdminUsers() {
   const [createdInvite, setCreatedInvite] = useState<UserInvitationCreated | null>(null)
   const [resets, setResets] = useState<Record<number, string>>({})
   const directPasswordError = passwordPolicyMessage(draft.password)
+  const dismissToast = useCallback(() => setMessage(null), [])
 
   async function load(showLoading = false): Promise<void> {
     if (showLoading) setLoading(true)
@@ -163,7 +165,9 @@ export default function AdminUsers() {
 
   return (
     <div className="grid" style={{ gap: '1rem' }}>
-      {message && <div className={`feedback ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
+      {message && (
+        <Toast kind={message.kind} text={message.text} onDismiss={dismissToast} />
+      )}
 
       <section className="card">
         <h3 style={{ marginTop: 0 }}>Add a user</h3>

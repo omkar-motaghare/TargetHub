@@ -128,4 +128,22 @@ describe('Admin users invitations', () => {
       vi.useRealTimers()
     }
   })
+
+  it('shows action errors as a dismissible toast in the viewport', async () => {
+    vi.mocked(api.listUsers).mockResolvedValue([{
+      id: 2,
+      username: 'admin2',
+      roles: ['admin'],
+      created_at: null,
+    }])
+    vi.mocked(api.updateUser).mockRejectedValue(new Error('cannot remove admin role from the last admin user'))
+    render(<AdminUsers />)
+    const role = await screen.findByLabelText('role of admin2')
+    fireEvent.change(role, { target: { value: 'user' } })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveClass('toast', 'error')
+    expect(alert).toHaveTextContent('cannot remove admin role from the last admin user')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss notification' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })
