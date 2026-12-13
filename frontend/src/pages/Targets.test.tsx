@@ -46,12 +46,17 @@ describe('Targets page', () => {
     ])
     render(<MemoryRouter><Targets /></MemoryRouter>)
     const tile = within(await screen.findByRole('article', { name: 'target FREE-1' }))
+    const article = screen.getByRole('article', { name: 'target FREE-1' })
     expect(tile.getByText('Bench board')).toBeInTheDocument()
     for (const text of ['ST', 'Nucleo', 'Lab A', 'Rack 2', 'SN-42', 'firmware', '#nucleo']) {
       expect(tile.getByText(text)).toBeInTheDocument()
     }
     expect(tile.getByText('Free')).toBeInTheDocument()
-    expect(tile.getByText('Bench board').closest('article')?.querySelector('.tile-details-panel')).toBeInTheDocument()
+    const panel = tile.getByRole('tooltip', { hidden: true })
+    expect(panel).toHaveAttribute('aria-hidden', 'true')
+    fireEvent.mouseEnter(article)
+    expect(panel).toHaveAttribute('aria-hidden', 'false')
+    expect(panel).toHaveClass('open')
     fireEvent.click(tile.getByRole('button', { name: 'Reserve' }))
     expect(await screen.findByRole('dialog', { name: 'Reserve target' })).toBeInTheDocument()
   })

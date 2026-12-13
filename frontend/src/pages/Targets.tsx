@@ -51,8 +51,6 @@ function ReserveDialog({
   const [startsAt, setStartsAt] = useState(toLocalInputValue(new Date()))
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
-  const [sessions, setSessions] = useState<Session[]>([])
-  const [powerState, setPowerState] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const { kind, target } = dialog
 
@@ -157,6 +155,7 @@ export default function Targets() {
   const [busy, setBusy] = useState(false)
   const [sessions, setSessions] = useState<Session[]>([])
   const [powerState, setPowerState] = useState<Record<string, string>>({})
+  const [detailPopover, setDetailPopover] = useState<{ targetId: string; left: number; top: number } | null>(null)
 
   async function refresh(quiet = false): Promise<void> {
     if (!quiet) setLoading(true)
@@ -322,6 +321,18 @@ export default function Targets() {
     } finally {
       setBusy(false)
     }
+
+  }
+
+  function showTargetDetails(targetId: string, element: HTMLElement): void {
+    const rect = element.getBoundingClientRect()
+    const panelWidth = Math.min(360, window.innerWidth - 32)
+    const gap = 12
+    const left = rect.right + gap + panelWidth <= window.innerWidth - 16
+      ? rect.right + gap
+      : Math.max(16, rect.left - gap - panelWidth)
+    const top = Math.max(16, Math.min(rect.top, window.innerHeight - 320))
+    setDetailPopover({ targetId, left, top })
   }
 
   return (
@@ -395,7 +406,20 @@ export default function Targets() {
                   ? `Free now · next booking ${prettyTime(availability.next_reservation_at)} by ${availability.next_reserved_by}`
                   : 'Free'
           return (
-            <article key={target.id} className={`tile ${state}`} aria-label={`target ${target.name}`}>
+            <article
+              key={target.id}
+              className={`tile ${state}`}
+              aria-label={`target ${target.name}`}
+              tabIndex={0}
+              onMouseEnter={(event) => showTargetDetails(target.id, event.currentTarget)}
+              onMouseLeave={() => setDetailPopover((current) => current?.targetId === target.id ? null : current)}
+              onFocus={(event) => showTargetDetails(target.id, event.currentTarget)}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                  setDetailPopover((current) => current?.targetId === target.id ? null : current)
+                }
+              }}
+            >
               <header className="tile-head">
                 <div>
                   <div className="target-name">{target.name}</div>
@@ -414,7 +438,14 @@ export default function Targets() {
                 </strong>
               </div>
 
-              <div className="tile-details-panel">
+              <aside
+                className={`tile-details-panel ${detailPopover?.targetId === target.id ? 'open' : ''}`}
+                role="tooltip"
+                aria-hidden={detailPopover?.targetId !== target.id}
+                style={detailPopover?.targetId === target.id
+                  ? { left: detailPopover.left, top: detailPopover.top }
+                  : undefined}
+              >
                 {target.description && <p className="muted small tile-desc">{target.description}</p>}
                 <dl className="tile-details">
                   {details.filter(([, value]) => value).map(([label, value]) => (
@@ -441,7 +472,7 @@ export default function Targets() {
                     <span className="muted">{capabilityModeLabel(capability)}</span>
                   </div>
                 ))}
-              </div>
+              </aside>
 
               {auth.canOperate && (
                 <footer className="tile-actions">

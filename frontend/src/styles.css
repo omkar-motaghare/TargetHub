@@ -724,6 +724,7 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 	z-index: 4;
 	box-shadow: 0 16px 32px rgba(13, 26, 39, 0.18);
 }
+.tile:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 
 .tile-head {
 	display: flex;
@@ -768,29 +769,29 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 .tile-power-state.unknown { color: var(--muted); }
 
 .tile-details-panel {
-	position: absolute;
-	inset: 4.1rem 0.75rem 3.9rem;
-	z-index: 2;
+	position: fixed;
+	z-index: 100;
+	width: min(360px, calc(100vw - 2rem));
 	display: grid;
 	align-content: start;
-	gap: 0.55rem;
-	padding: 0.8rem;
+	gap: 0.6rem;
+	padding: 0.9rem;
 	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: rgba(255, 255, 255, 0.985);
+	border-radius: 10px;
+	background: var(--bg-card);
+	box-shadow: 0 18px 42px rgba(12, 22, 34, 0.22);
 	opacity: 0;
 	visibility: hidden;
 	pointer-events: none;
 	transform: translateY(4px);
 	transition: opacity 150ms ease, transform 150ms ease, visibility 150ms ease;
-	overflow: auto;
+	overflow: visible;
 }
 
-.tile:hover .tile-details-panel,
-.tile:focus-within .tile-details-panel {
+.tile-details-panel.open {
 	opacity: 1;
 	visibility: visible;
-	pointer-events: auto;
+	pointer-events: none;
 	transform: translateY(0);
 }
 
@@ -837,14 +838,15 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 
 @media (hover: none) {
 	.tile-details-panel {
-		position: static;
-		opacity: 1;
-		visibility: visible;
-		pointer-events: auto;
-		transform: none;
 		display: none;
 	}
-	.tile:focus-within .tile-details-panel { display: grid; }
+	.tile:focus-within .tile-details-panel.open {
+		position: fixed;
+		opacity: 1;
+		visibility: visible;
+		display: grid;
+		transform: none;
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
