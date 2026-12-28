@@ -155,6 +155,7 @@ See the [current project status](docs/project-status.md), [roadmap](docs/develop
 - [First-time lab test walkthrough](docs/getting-started/first-lab-test.md)
 - [User guide](docs/user-guide/using-targethub.md)
 - [Administration](docs/admin-guide/administration.md)
+- [Team adoption and access-control playbook](docs/targethub-team-adoption-playbook.md)
 - [Agent guide](docs/agents/agent-guide.md)
 - [Raspberry Pi](docs/agents/raspberry-pi.md)
 - [Architecture](docs/architecture/overview.md)

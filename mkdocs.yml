@@ -22,6 +22,7 @@ nav:
   - Guides:
       - Using TargetHub: user-guide/using-targethub.md
       - Administration: admin-guide/administration.md
+      - Team adoption and access-control pitch: targethub-team-adoption-playbook.md
       - Agents (Linux, Pi, Windows): agents/agent-guide.md
       - Raspberry Pi: agents/raspberry-pi.md
       - DD power system: power/dd-power.md
