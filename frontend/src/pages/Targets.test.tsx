@@ -14,7 +14,7 @@ vi.mock('../services/auth', () => ({ useAuth: () => auth.value }))
 function target(name: string, availability: Partial<NonNullable<Target['availability']>>, extra: Partial<Target> = {}): Target {
   return {
     id: name, name, description: null, vendor: 'ST', board_model: 'Nucleo', serial_number: null, lab_name: 'Lab A',
-    location: null, status: 'available', status_reason: null, tags: ['nucleo'], enabled: true, created_at: '', updated_at: '',
+    location: null, status: 'available', status_reason: null, enabled: true, created_at: '', updated_at: '',
     capabilities: [{ id: `${name}-c`, target_id: name, name: 'Console', capability_type: 'serial', enabled: true, hosting: 'agent', mode: 'simulated', created_at: '', updated_at: '' }],
     availability: { state: 'available', reason: null, reserved_by: null, reserved_until: null, next_reservation_at: null, next_reserved_by: null, ...availability },
     ...extra,
@@ -48,7 +48,7 @@ describe('Targets page', () => {
     const tile = within(await screen.findByRole('article', { name: 'target FREE-1' }))
     const article = screen.getByRole('article', { name: 'target FREE-1' })
     expect(tile.getByText('Bench board')).toBeInTheDocument()
-    for (const text of ['ST', 'Nucleo', 'Lab A', 'Rack 2', 'SN-42', 'firmware', '#nucleo']) {
+    for (const text of ['ST', 'Nucleo', 'Lab A', 'Rack 2', 'SN-42', 'firmware']) {
       expect(tile.getByText(text)).toBeInTheDocument()
     }
     expect(tile.getByText('Free')).toBeInTheDocument()
@@ -114,11 +114,16 @@ describe('Targets page', () => {
     vi.mocked(api.executeSessionOperation).mockResolvedValue({
       session_id: 'p1', operation: 'status', message: 'ok', data: { state: 'on' }, capability_type: 'power',
     })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<MemoryRouter><Targets /></MemoryRouter>)
     const tile = within(await screen.findByRole('article', { name: 'target OWNED-1' }))
-    expect(await tile.findByText('On')).toBeInTheDocument()
+    expect((await tile.findAllByText('On')).length).toBeGreaterThan(0)
+    const powerSwitch = tile.getByRole('switch', { name: 'Power switch for OWNED-1' })
+    expect(powerSwitch).toHaveAttribute('aria-checked', 'true')
     expect(tile.getByRole('button', { name: 'Reset' })).toBeInTheDocument()
     expect(tile.getByRole('button', { name: 'Connect' })).toBeInTheDocument()
     expect(tile.getByRole('button', { name: 'Release' })).toBeInTheDocument()
+    fireEvent.click(powerSwitch)
+    await waitFor(() => expect(api.executeSessionOperation).toHaveBeenCalledWith('p1', 'off'))
   })
 })

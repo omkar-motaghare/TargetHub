@@ -5,8 +5,8 @@ from __future__ import annotations
 from tests.helpers import api_client, auth, bootstrap, create_user, reservation_window
 
 
-def _target(client, admin, name, tags=None):
-    response = client.post("/api/v1/targets", json={"name": name, "tags": tags or []}, headers=auth(admin))
+def _target(client, admin, name):
+    response = client.post("/api/v1/targets", json={"name": name}, headers=auth(admin))
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -47,20 +47,6 @@ def test_restricted_board_is_reservable_only_by_team_members_and_admins(tmp_path
         shown = client.get(f"/api/v1/targets/{secret['id']}", headers=auth(bob)).json()
         assert shown["teams"] == ["firmware"]
         assert client.get(f"/api/v1/targets/{open_board['id']}", headers=auth(bob)).json()["teams"] == []
-
-
-def test_reserve_by_tag_skips_boards_the_user_may_not_use(tmp_path, monkeypatch):
-    with api_client(tmp_path, monkeypatch) as (client, _db):
-        admin = bootstrap(client)
-        bob = create_user(client, admin, "bob")
-        restricted = _target(client, admin, "R1", tags=["stm32"])
-        free = _target(client, admin, "R2", tags=["stm32"])
-        _team(client, admin, "locked", members=[], target_ids=[restricted["id"]])
-        response = client.post(
-            "/api/v1/reservations/any", json={"tag": "stm32", "duration_minutes": 20}, headers=auth(bob)
-        )
-        assert response.status_code == 201, response.text
-        assert response.json()["target_id"] == free["id"]
 
 
 def test_waitlist_respects_team_restriction(tmp_path, monkeypatch):

@@ -8,5 +8,6 @@ pydantic-settings
 python-dotenv
 loguru
 pyserial
+cryptography
 gunicorn
 boto3

@@ -92,7 +92,10 @@ Both `targethub-api-1` and `targethub-db-1` should be healthy.
 4. The Windows agent installer installs Python 3.12 and `pyserial` automatically when Python 3.10+ is absent.
 5. Wait for the agent to appear online and report resources.
 
-An agent is not needed for reservation-only targets or server-side DD/HTTP power. For IP-only access enforcement, place an agent on a gateway that can reach the target and configure a session-bound tunnel.
+An agent is not needed for reservation-only targets or server-side DD power. For IP-only access, place an
+agent next to the target and configure session-bound TCP tunnels. Browser SSH/Telnet requires the
+matching Agent runtime from the deployed Hub build; upgrade the Hub/database first and then
+replace/reinstall the Agent while preserving its identity and config.
 
 ## Day-2 operations
 

@@ -45,6 +45,7 @@ def test_runtime_enroll_then_heartbeat_with_fake_server(tmp_path):
                         {
                             "agent": {"id": "agent-123"},
                             "credential": "agent-secret-credential",
+                            "config_signing_key": "a" * 43,
                         }
                     ).encode("utf-8")
                 )
@@ -90,10 +91,12 @@ def test_runtime_enroll_then_heartbeat_with_fake_server(tmp_path):
         assert loaded.get("enrollment_token") is None
         assert loaded["agent_id"] == "agent-123"
         assert loaded["credential"] == "agent-secret-credential"
+        assert loaded["config_signing_key"] == "a" * 43
 
         persisted = runtime.load_config(config_path)
         assert "enrollment_token" not in persisted
         assert persisted["credential"] == "agent-secret-credential"
+        assert persisted["config_signing_key"] == "a" * 43
 
         runtime.heartbeat(persisted, request_timeout=5)
 

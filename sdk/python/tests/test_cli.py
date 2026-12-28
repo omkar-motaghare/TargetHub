@@ -81,8 +81,10 @@ def test_reserve_wait_joins_waitlist_when_busy(capsys, monkeypatch):
 
     def handler(request):
         calls.append((request.method, request.url.path))
-        if request.url.path == "/api/v1/reservations/any":
-            return httpx.Response(409, json={"detail": "All targets tagged 'nucleo' are busy for that window"})
+        if request.url.path == "/api/v1/targets":
+            return httpx.Response(200, json=[{"id": "t2", "name": "nucleo"}])
+        if request.url.path == "/api/v1/reservations" and request.method == "POST":
+            return httpx.Response(409, json={"detail": "Target is busy for that window"})
         if request.url.path == "/api/v1/waitlist":
             return httpx.Response(201, json={"id": "w1", "status": "waiting", "reservation_id": None})
         if request.url.path == "/api/v1/waitlist/w1":
@@ -91,7 +93,7 @@ def test_reserve_wait_joins_waitlist_when_busy(capsys, monkeypatch):
             return httpx.Response(200, json=[{"id": "r5", "target_id": "t2"}])
         raise AssertionError(request.url.path)
 
-    assert cli.main(["reserve", "--tag", "nucleo", "--minutes", "20", "--wait"], factory(handler)) == 0
+    assert cli.main(["reserve", "nucleo", "--minutes", "20", "--wait"], factory(handler)) == 0
     assert json.loads(capsys.readouterr().out)["id"] == "r5"
     assert ("POST", "/api/v1/waitlist") in calls
 

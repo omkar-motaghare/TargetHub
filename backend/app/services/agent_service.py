@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -8,6 +9,9 @@ from app.core.config import settings
 from app.core.exceptions import AuthenticationError, ConflictResource, ResourceNotFound
 from app.models.agent import Agent, AgentEnrollment, AgentResource
 from app.repositories.agent_repository import AgentRepository
+from app.repositories.audit_repository import AuditRepository
+from app.services.agent_config_service import derive_config_signing_key
+from app.services.audit_service import AuditService
 from app.services.notifier import Notifier
 
 ENROLLMENT_TTL_MINUTES = 30
@@ -128,15 +132,42 @@ class AgentService:
             raise ConflictResource("Enrollment token has expired")
 
         now = self._now()
-        if not self.repository.claim_enrollment(enrollment.id, now):
-            raise ConflictResource("Enrollment token has already been used")
-
-        agent = self.repository.get_by_name(enrollment.agent_name)
-        if agent is None:
-            agent = Agent(name=enrollment.agent_name)
-            self.repository.create(agent)
-
         credential = self._new_secret("agent")
+        agent = self.repository.get_by_name(enrollment.agent_name)
+        db = getattr(self.repository, "db", None)
+        if db is None:
+            if not self.repository.claim_enrollment(enrollment.id, now):
+                raise ConflictResource("Enrollment token has already been used")
+            if agent is None:
+                agent = self.repository.create(Agent(name=enrollment.agent_name))
+            enrollment.agent_id = agent.id
+            self.repository.save_enrollment(enrollment)
+        else:
+            claimed = (
+                db.query(AgentEnrollment)
+                .filter(AgentEnrollment.id == enrollment.id, AgentEnrollment.used_at.is_(None))
+                .update({AgentEnrollment.used_at: now}, synchronize_session=False)
+            )
+            if claimed != 1:
+                db.rollback()
+                raise ConflictResource("Enrollment token has already been used")
+            try:
+                if agent is None:
+                    agent = Agent(name=enrollment.agent_name)
+                    db.add(agent)
+                    db.flush()
+                enrollment.agent_id = agent.id
+                AuditService(AuditRepository(db)).stage_required(
+                    "agent.config.signing_key.issue",
+                    target_id=agent.id,
+                    detail=json.dumps(
+                        {"agent_id": agent.id, "source": "enrollment"}, sort_keys=True
+                    ),
+                )
+            except Exception:
+                db.rollback()
+                raise
+
         agent.hostname = hostname or agent.hostname
         agent.status = "online"
         agent.enabled = True
@@ -145,11 +176,20 @@ class AgentService:
         agent.credential_prefix = credential[:12]
         agent.credential_created_at = now
         agent.credential_revoked_at = None
-        self.repository.save(agent)
-
-        enrollment.agent_id = agent.id
-        self.repository.save_enrollment(enrollment)
+        if db is None:
+            self.repository.save(agent)
+        else:
+            try:
+                db.commit()
+                db.refresh(agent)
+            except Exception:
+                db.rollback()
+                raise
         return agent, credential
+
+    @staticmethod
+    def config_signing_key(agent: Agent) -> str:
+        return derive_config_signing_key(agent.id)
 
     def authenticate_credential(self, credential: str):
         agent = self.repository.get_by_credential_hash(self._hash_secret(credential))
@@ -178,12 +218,18 @@ class AgentService:
         resources,
         agent_version: str | None = None,
         platform: str | None = None,
+        profiles=None,
     ):
         if not agent.enabled:
             raise ConflictResource("Agent is disabled")
         agent.hostname = hostname or agent.hostname
         agent.agent_version = agent_version or agent.agent_version
         agent.platform = platform or agent.platform
+        if profiles is not None:
+            agent.profile_catalog = [
+                item.model_dump() if hasattr(item, "model_dump") else dict(item)
+                for item in profiles
+            ]
         came_back = agent.status == "offline"
         agent.status = "online"
         agent.last_seen_at = self._now()
@@ -212,6 +258,12 @@ class AgentService:
                 current.resource_metadata = item.metadata
                 current.available = item.available
 
+            next_resources.append(current)
+
+        for key, current in existing_by_key.items():
+            if key in seen_keys:
+                continue
+            current.available = False
             next_resources.append(current)
 
         agent.resources[:] = next_resources

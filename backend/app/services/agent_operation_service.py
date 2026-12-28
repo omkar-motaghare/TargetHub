@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio
 from starlette.concurrency import run_in_threadpool
 
 from app.core.exceptions import ConflictResource, ResourceNotFound
@@ -20,20 +21,21 @@ from app.services.operation_signals import (
     operation_key,
     signals,
 )
+from app.services.terminal_auth_service import TerminalAuthService
 
 SERIAL_OPERATION_ALLOWLIST = ("open", "read", "write", "close")
-POWER_OPERATION_ALLOWLIST = ("status", "on", "off", "reset", "cycle")
 DEPLOY_OPERATION_ALLOWLIST = ("deploy", "status")
 TUNNEL_OPERATION_ALLOWLIST = ("open", "read", "write", "close")
+TERMINAL_OPERATION_ALLOWLIST = ("open", "read", "write", "resize", "close")
 AGENT_OPERATION_ALLOWLISTS = {
     "serial": SERIAL_OPERATION_ALLOWLIST,
-    "power": POWER_OPERATION_ALLOWLIST,
     "deploy": DEPLOY_OPERATION_ALLOWLIST,
     "tunnel": TUNNEL_OPERATION_ALLOWLIST,
+    "terminal": TERMINAL_OPERATION_ALLOWLIST,
 }
 ALL_AGENT_OPERATIONS = sorted({op for ops in AGENT_OPERATION_ALLOWLISTS.values() for op in ops})
 # Long-running families get a larger wait/lease window than the serial default.
-FAMILY_TIMEOUT_FLOOR_SECONDS = {"power": 30.0, "deploy": 600.0}
+FAMILY_TIMEOUT_FLOOR_SECONDS = {"deploy": 600.0}
 PENDING_EXPIRY_SECONDS = 900
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "timed_out"}
 # Serial reads may block on the Agent for up to this long waiting for data.
@@ -72,6 +74,8 @@ class AgentOperationService:
 
     @staticmethod
     def family_for(capability_type: str) -> str | None:
+        if capability_type in {"ssh", "telnet"}:
+            return "terminal"
         family = registry.CAPABILITY_PROVIDERS.get(capability_type)
         return family if family in AGENT_OPERATION_ALLOWLISTS else None
 
@@ -142,6 +146,60 @@ class AgentOperationService:
         signals.notify(agent_key(session.agent_id))
         return queued
 
+    def submit_terminal_open_for_session(
+        self,
+        *,
+        session,
+        user_id: str,
+        cols: int,
+        rows: int,
+        generation: int,
+        auth: dict[str, Any] | None,
+    ) -> AgentOperation:
+        if session.capability_type not in {"ssh", "telnet"}:
+            raise ConflictResource("Terminal open requires an SSH or Telnet capability")
+        envelope = TerminalAuthService.seal(
+            agent_id=session.agent_id,
+            session_id=session.id,
+            resource_id=session.resource_id,
+            protocol=session.capability_type,
+            auth=auth,
+        )
+        params: dict[str, Any] = {
+            "transport": "terminal",
+            "protocol": session.capability_type,
+            "cols": cols,
+            "rows": rows,
+            "generation": generation,
+        }
+        if envelope is not None:
+            params["auth"] = envelope
+        return self.submit_for_session(
+            session=session,
+            user_id=user_id,
+            operation="open",
+            params=params,
+        )
+
+    def submit_terminal_resume_for_session(
+        self, *, session, user_id: str, cols: int, rows: int, generation: int
+    ) -> AgentOperation:
+        if session.capability_type not in {"ssh", "telnet"}:
+            raise ConflictResource("Terminal resume requires an SSH or Telnet capability")
+        return self.submit_for_session(
+            session=session,
+            user_id=user_id,
+            operation="open",
+            params={
+                "transport": "terminal",
+                "protocol": session.capability_type,
+                "cols": cols,
+                "rows": rows,
+                "resume": True,
+                "generation": generation,
+            },
+        )
+
     def execute_for_session(
         self,
         *,
@@ -174,6 +232,68 @@ class AgentOperationService:
         return await self.await_result_async(
             queued.id, self.timeout_for(session.capability_type), family
         )
+
+    async def consume_terminal_for_session_async(
+        self,
+        *,
+        session,
+        user_id: str,
+        operation: str,
+        params: dict[str, Any] | None = None,
+        auth: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        generation = (
+            await run_in_threadpool(
+                self.session_repository.reserve_terminal_generation,
+                session.id,
+            )
+            if operation == "open"
+            else None
+        )
+        queued = await run_in_threadpool(
+            lambda: (
+                self.submit_terminal_open_for_session(
+                    session=session,
+                    user_id=user_id,
+                    cols=int((params or {}).get("cols", 80)),
+                    rows=int((params or {}).get("rows", 24)),
+                    generation=generation,
+                    auth=auth,
+                )
+                if operation == "open" and not (params or {}).get("resume")
+                else self.submit_terminal_resume_for_session(
+                    session=session,
+                    user_id=user_id,
+                    cols=int((params or {}).get("cols", 80)),
+                    rows=int((params or {}).get("rows", 24)),
+                    generation=generation,
+                )
+                if operation == "open"
+                else self.submit_for_session(
+                    session=session,
+                    user_id=user_id,
+                    operation=operation,
+                    params=params,
+                )
+            )
+        )
+        try:
+            result = await self.await_result_async(
+                queued.id,
+                self.timeout_for(session.capability_type),
+                "terminal",
+            )
+            if generation is not None:
+                result = {
+                    **result,
+                    "data": {**(result.get("data") or {}), "generation": generation},
+                }
+            return result
+        finally:
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(
+                    self.operation_repository.clear_terminal_payload, queued.id
+                )
 
     def execute_serial(
         self,
@@ -215,6 +335,20 @@ class AgentOperationService:
                 ):
                     operation.lease_expires_at = now + timedelta(seconds=floor)
                     self.operation_repository.save(operation)
+                session = self.session_repository.get(operation.session_id)
+                if (
+                    session is not None
+                    and session.capability_type == "ssh"
+                    and operation.operation == "open"
+                    and not (operation.params or {}).get("resume")
+                ):
+                    params = dict(operation.params or {})
+                    if "auth" not in params:
+                        self._cancel_operation(
+                            operation,
+                            "SSH authentication was already consumed; reconnect is required",
+                        )
+                        continue
                 return operation
             self._cancel_operation(operation, "Session is no longer active for this operation")
 
@@ -277,24 +411,42 @@ class AgentOperationService:
         operation.result_data = data or {}
         operation.completed_at = datetime.now(UTC)
         operation.lease_expires_at = None
+        session = self.session_repository.get(operation.session_id)
+        if session is not None and session.capability_type in {"ssh", "telnet"}:
+            operation.params = {}
         saved = self.operation_repository.save(operation)
         signals.notify(operation_key(saved.id))
         return saved
 
-    def get_for_session(self, session_id: str, operation_id: str) -> AgentOperation:
+    def get_for_session(self, session_id: str, operation_id: str) -> dict[str, Any]:
         operation = self.operation_repository.get(operation_id)
         if operation is None or operation.session_id != session_id:
             raise ResourceNotFound("Agent operation", operation_id)
-        return operation
+        session = self.session_repository.get(session_id)
+        if session is None:
+            raise ResourceNotFound("Session", session_id)
+        return self.describe(operation, capability_type=session.capability_type)
 
     @staticmethod
-    def describe(operation: AgentOperation) -> dict[str, Any]:
+    def describe(operation: AgentOperation, *, capability_type: str) -> dict[str, Any]:
+        terminal = capability_type in {"ssh", "telnet"}
+        if terminal:
+            message = {
+                "pending": "Terminal operation queued",
+                "in_progress": "Terminal operation in progress",
+                "completed": "Terminal operation completed",
+                "failed": "Terminal operation failed",
+                "cancelled": "Terminal operation cancelled",
+                "timed_out": "Terminal operation timed out",
+            }.get(operation.status, "Terminal operation updated")
+        else:
+            message = operation.detail
         return {
             "operation_id": operation.id,
             "operation": operation.operation,
             "status": operation.status,
-            "message": operation.detail,
-            "data": operation.result_data or {},
+            "message": message,
+            "data": {} if terminal else operation.result_data or {},
             "requested_at": operation.requested_at,
             "completed_at": operation.completed_at,
         }
@@ -304,7 +456,9 @@ class AgentOperationService:
         if family == "serial":
             return cls._sanitize_serial_params(operation, params)
         if family == "tunnel":
-            return cls._sanitize_tunnel_params(operation, params)
+            return {"transport": "raw", **cls._sanitize_tunnel_params(operation, params)}
+        if family == "terminal":
+            return cls._sanitize_terminal_params(operation, params)
         if family == "deploy" and operation == "deploy":
             url = params.get("url")
             digest = params.get("sha256")
@@ -333,6 +487,122 @@ class AgentOperationService:
         except ValueError as exc:
             raise ConflictResource("Tunnel write 'data_b64' is not valid base64") from exc
         return {"data_b64": encoded}
+
+    @staticmethod
+    def _sanitize_terminal_params(operation: str, params: dict[str, Any]) -> dict[str, Any]:
+        if operation == "open":
+            if params.get("transport") != "terminal" or params.get("protocol") not in {
+                "ssh",
+                "telnet",
+            }:
+                raise ConflictResource("Terminal open has invalid transport metadata")
+            cols = AgentOperationService._terminal_dimension(params.get("cols"), 1, 500, "cols")
+            rows = AgentOperationService._terminal_dimension(params.get("rows"), 1, 200, "rows")
+            result: dict[str, Any] = {
+                "transport": "terminal",
+                "protocol": params["protocol"],
+                "cols": cols,
+                "rows": rows,
+                "generation": AgentOperationService._terminal_generation(
+                    params.get("generation")
+                ),
+            }
+            auth = params.get("auth")
+            resume = bool(params.get("resume", False))
+            if set(params) not in (
+                {"transport", "protocol", "cols", "rows", "generation"},
+                {"transport", "protocol", "cols", "rows", "generation", "auth"},
+                {"transport", "protocol", "cols", "rows", "generation", "resume"},
+            ):
+                raise ConflictResource("Terminal open has unsupported fields")
+            if resume:
+                result["resume"] = True
+            elif params["protocol"] == "ssh":
+                if (
+                    not isinstance(auth, dict)
+                    or set(auth) != {"v", "nonce_b64", "ciphertext_b64"}
+                    or auth.get("v") != "1"
+                ):
+                    raise ConflictResource("Terminal open has invalid auth envelope")
+                result["auth"] = auth
+            elif auth is not None:
+                raise ConflictResource("Telnet open must not include auth")
+            return result
+        if operation in {"read", "close"}:
+            sanitized = (
+                AgentOperationService._sanitize_serial_params(operation, params)
+                if operation == "read"
+                else {}
+            )
+            if operation == "close":
+                sanitized = {"cleanup": True} if params.get("cleanup") else {}
+                if not params.get("cleanup"):
+                    sanitized["generation"] = AgentOperationService._terminal_generation(
+                        params.get("generation")
+                    )
+                if "grace_seconds" in params:
+                    try:
+                        grace = float(params["grace_seconds"])
+                    except (TypeError, ValueError) as exc:
+                        raise ConflictResource(
+                            "Terminal close grace_seconds must be numeric"
+                        ) from exc
+                    if not 1 <= grace <= 60:
+                        raise ConflictResource(
+                            "Terminal close grace_seconds must be between 1 and 60"
+                        )
+                    sanitized["grace_seconds"] = grace
+                if set(params) - {"transport", "cleanup", "generation", "grace_seconds"}:
+                    raise ConflictResource("Terminal close has unsupported fields")
+            else:
+                sanitized["generation"] = AgentOperationService._terminal_generation(
+                    params.get("generation")
+                )
+            return {"transport": "terminal", **sanitized}
+        if operation == "write":
+            raw = AgentOperationService._sanitize_tunnel_params("write", params)
+            raw["generation"] = AgentOperationService._terminal_generation(
+                params.get("generation")
+            )
+            return {"transport": "terminal", **raw}
+        if operation == "resize":
+            return {
+                "transport": "terminal",
+                "generation": AgentOperationService._terminal_generation(
+                    params.get("generation")
+                ),
+                "cols": AgentOperationService._terminal_dimension(
+                    params.get("cols"), 1, 500, "cols"
+                ),
+                "rows": AgentOperationService._terminal_dimension(
+                    params.get("rows"), 1, 200, "rows"
+                ),
+            }
+        raise ConflictResource(f"Unsupported terminal operation '{operation}'")
+
+    @staticmethod
+    def _terminal_dimension(value, minimum: int, maximum: int, name: str) -> int:
+        try:
+            dimension = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ConflictResource(f"Terminal {name} must be an integer") from exc
+        if dimension < minimum or dimension > maximum:
+            raise ConflictResource(f"Terminal {name} must be {minimum}-{maximum}")
+        return dimension
+
+    @staticmethod
+    def _terminal_generation(value) -> int:
+        if isinstance(value, bool):
+            raise ConflictResource("Terminal generation must be a positive integer")
+        try:
+            generation = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ConflictResource(
+                "Terminal generation must be a positive integer"
+            ) from exc
+        if generation < 1 or generation > 2**63 - 1:
+            raise ConflictResource("Terminal generation must be a positive integer")
+        return generation
 
     @staticmethod
     def _sanitize_serial_params(operation: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -381,6 +651,9 @@ class AgentOperationService:
             operation.detail = "Agent did not complete the operation in time"
             operation.completed_at = datetime.now(UTC)
             operation.lease_expires_at = None
+            session = self.session_repository.get(operation.session_id)
+            if session is not None and session.capability_type in {"ssh", "telnet"}:
+                operation.params = {}
             self.operation_repository.save(operation)
         raise ConflictResource(
             f"Agent did not complete {family} operation in time; Agent may be offline or disconnected"
@@ -439,4 +712,8 @@ class AgentOperationService:
         operation.detail = detail
         operation.completed_at = datetime.now(UTC)
         operation.lease_expires_at = None
+        session = self.session_repository.get(operation.session_id)
+        if session is not None and session.capability_type in {"ssh", "telnet"}:
+            operation.params = {}
+            operation.result_data = {}
         return self.operation_repository.save(operation)

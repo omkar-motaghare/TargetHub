@@ -16,12 +16,11 @@ router = APIRouter(prefix="/reports", tags=["Reports"])
 DB = Annotated[Session, Depends(get_db)]
 
 CSV_COLUMNS = {
-    "targets": ["name", "tags", "reservations", "users", "booked_hours", "utilisation_percent", "idle_reservations", "idle_hours"],
-    "tags": ["tag", "targets", "reservations", "booked_hours", "utilisation_percent"],
+    "targets": ["name", "reservations", "users", "booked_hours", "utilisation_percent", "idle_reservations", "idle_hours"],
     "users": ["user_id", "reservations", "targets", "booked_hours", "idle_reservations", "idle_hours"],
     "teams": ["team", "members", "active_users", "reservations", "booked_hours", "idle_hours"],
     "idle": ["target", "user_id", "starts_at", "hours_held", "note"],
-    "waitlist": ["user_id", "target", "tag", "status", "requested_at", "wait_minutes"],
+    "waitlist": ["user_id", "target", "status", "requested_at", "wait_minutes"],
 }
 
 
@@ -46,7 +45,7 @@ def usage(
 @router.get("/usage.csv")
 def usage_csv(
     db: DB,
-    kind: Literal["targets", "tags", "users", "teams", "idle", "waitlist"] = "targets",
+    kind: Literal["targets", "users", "teams", "idle", "waitlist"] = "targets",
     start: Annotated[datetime | None, Query(alias="from")] = None,
     end: Annotated[datetime | None, Query(alias="to")] = None,
     _admin=Depends(require_role("admin")),
@@ -71,7 +70,7 @@ def usage_csv(
 
 
 def _cell(value: Any) -> str:
-    """Neutralise spreadsheet formulas in user-supplied text (notes, tags, names)."""
+    """Neutralise spreadsheet formulas in user-supplied text."""
     if isinstance(value, list):
         value = ";".join(str(item) for item in value)
     text = "" if value is None else str(value)

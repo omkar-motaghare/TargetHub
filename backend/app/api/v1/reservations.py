@@ -20,7 +20,6 @@ from app.schemas.reservation import (
     ExtendRequest,
     ReservationCreate,
     ReservationResponse,
-    ReserveAnyRequest,
 )
 from app.services.audit_service import AuditService
 from app.services.lab_settings import LabSettings
@@ -131,31 +130,6 @@ def create_reservation(
         user_id=reservation.user_id,
         target_id=reservation.target_id,
         detail=f"reservation {reservation.id}" + (f" by {user.username}" if user.username != reservation.user_id else ""),
-    )
-    return reservation
-
-
-@router.post("/any", response_model=ReservationResponse, status_code=201)
-def reserve_any(
-    request: ReserveAnyRequest,
-    service: Service,
-    audit: AuditDep,
-    user=Depends(require_operator),
-):
-    """Reserve whichever free target carries ``tag`` (e.g. "stm32-nucleo")."""
-    reservation = service.reserve_any(
-        request.tag.strip().lower(),
-        user.username,
-        request.duration_minutes,
-        request.starts_at,
-        request.note,
-        privileged=is_admin_user(user),
-    )
-    audit.record(
-        action="reservation.create",
-        user_id=reservation.user_id,
-        target_id=reservation.target_id,
-        detail=f"reservation {reservation.id} via tag '{request.tag}'",
     )
     return reservation
 

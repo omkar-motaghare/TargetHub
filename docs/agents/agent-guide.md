@@ -1,8 +1,10 @@
 # Agents: Linux, Raspberry Pi and Windows
 
-An agent runs near hardware or on a gateway that can reach an IP-only target. It connects outbound to TargetHub and executes only configured serial, power, deployment and tunnel operations for authorized sessions.
+An agent runs near hardware or on a gateway that can reach an IP-only target. It connects outbound to
+TargetHub and executes only configured serial, deployment and tunnel operations for authorized sessions.
+The installer uses a protected virtual environment with `pyserial`, `cryptography` and `paramiko`.
 
-An agent is not required for reservation-only targets or server-side DD/HTTP power.
+An agent is not required for reservation-only targets or server-side DD power.
 
 | | Linux/Raspberry Pi | Windows |
 | --- | --- | --- |
@@ -11,7 +13,7 @@ An agent is not required for reservation-only targets or server-side DD/HTTP pow
 | Config | `/etc/targethub-agent/<instance>.json` mode `0600` | `C:\ProgramData\TargetHub\agent\<instance>.json`, SYSTEM/Administrators |
 | Logs | `journalctl -u 'targethub-agent@*'` | `C:\ProgramData\TargetHub\agent\<instance>.log` |
 | Serial | `/dev/serial/by-id`, ttyUSB/ttyACM | COM ports |
-| Hardware actions | GPIO, deployment commands, tunnels | Deployment commands, tunnels |
+| Hardware actions | Deployment commands, tunnels | Deployment commands, tunnels |
 
 ## Enroll
 
@@ -38,7 +40,9 @@ The Windows agent installer:
 
 ## Resources
 
-Serial resources are discovered automatically. Power, deployment and tunnel resources must be declared in the protected local agent configuration. This prevents a user or the hub from selecting arbitrary devices, commands, hosts or ports.
+Serial resources are discovered automatically. Deployment and tunnel resources must be declared in the
+protected local Agent configuration. This prevents a user or the Hub from selecting arbitrary devices,
+commands, hosts or ports.
 
 Example:
 
@@ -46,28 +50,27 @@ Example:
 {
   "resources": [
     {"resource_key":"/dev/serial/by-id/usb-example","resource_type":"serial","display_name":"Board console","metadata":{"baudrate":115200}},
-    {"resource_key":"power:relay1","resource_type":"power","display_name":"Board relay","metadata":{"backend":"gpiod","chip":"gpiochip0","line":17,"active_low":true}},
     {"resource_key":"deploy:stm32","resource_type":"deploy","display_name":"STM32 ST-Link","metadata":{"command":["st-flash","--reset","write","{artifact}","0x08000000"],"timeout":300}},
-    {"resource_key":"tunnel:bbb-ssh","resource_type":"tunnel","display_name":"BBB SSH","metadata":{"host":"192.168.50.21","port":22}},
+    {"resource_key":"tunnel:bbb-ssh","resource_type":"tunnel","display_name":"BBB SSH","metadata":{"host":"192.168.50.21","port":22,"protocol":"ssh","host_key_sha256":"SHA256:<43-base64url-characters>"}},
+    {"resource_key":"tunnel:bbb-telnet","resource_type":"tunnel","display_name":"BBB Telnet","metadata":{"host":"192.168.50.22","port":23,"protocol":"telnet"}},
     {"resource_key":"tunnel:stm32-gdb","resource_type":"tunnel","display_name":"STM32 OpenOCD","metadata":{"host":"127.0.0.1","port":3333,"command":["openocd","-f","interface/stlink.cfg","-f","target/stm32f4x.cfg"]}}
   ]
 }
 ```
 
-Use stable `/dev/serial/by-id` paths on Linux. For Windows, use COM resources reported by the agent. Deployment commands are local allowlisted argument arrays; `{artifact}` is replaced only after checksum verification. Tunnel destinations and helper commands come only from the agent configuration.
+Use stable `/dev/serial/by-id` paths on Linux. For Windows, use COM resources reported by the agent.
+Deployment commands are local allowlisted argument arrays; `{artifact}` is replaced only after checksum
+verification. Tunnel destinations and helper commands come only from the agent configuration.
 
-Only a capability of type **SSH / Telnet / GDB tunnel** (`tunnel`) uses `targethub tunnel`.
-The separate `ssh`, `telnet`, `ftp` and `network` types use server-side network provider families.
+Browser `ssh` and `telnet` capabilities use a protocol-aware `tunnel` resource and terminate on the
+Agent. The generic `tunnel` capability continues to use raw `targethub tunnel` forwarding for CLI/GDB
+use. The browser terminal path provides no FTP, SFTP, SCP or file transfer.
 
 TCP tunnel streams apply backpressure rather than dropping bytes. One session owns each configured
 resource, and disconnect/release closes both the Agent socket and any helper process promptly.
-
-## Power through DD from an Agent fallback
-
-When only an Agent can reach DD, declare a local `power` resource with `backend: "dd"` and reference
-the API key by environment-variable name. Never store the key in JSON. Plain HTTP with an API key
-requires explicit `"allow_insecure_http": true` and must be limited to a trusted lab network. Cycle/reset
-aborts before ON unless OFF has been confirmed.
+SSH host keys are never trusted on first use. Obtain a stable fingerprint out of band and configure
+`host_key_sha256` in `SHA256:<base64>` form. Never disable pinning or put credentials, private keys,
+passwords, commands or environment secrets in Hub-managed configuration.
 
 ## Service management
 
@@ -92,6 +95,58 @@ Get-Content C:\ProgramData\TargetHub\agent\<instance>.log -Tail 100
 - Revoke a credential in the UI when an agent host is retired or compromised.
 
 See [Raspberry Pi](raspberry-pi.md) and [manual verification](../MANUAL_VERIFICATION_CHECKLIST.md).
+
+## Central managed configuration
+
+TargetHub can publish immutable desired revisions for **direct TCP, SSH and Telnet tunnels** and **deploy/tunnel
+profile IDs**. Central revisions never contain commands or secrets, and never replace the local
+`resources`, `credentials`, `allowed_profiles` or other trust-bearing config keys. The Hub stores the
+desired object separately as `managed_config`.
+
+Direct destinations on private IP ranges can be managed from the Admin UI without a manual JSON edit.
+An optional `managed_tunnel_destinations` list can further restrict the Agent to exact destinations:
+
+```json
+{
+  "managed_tunnel_destinations": [
+    {"host":"192.168.50.21","port":22,"protocol":"tcp"}
+  ],
+  "allowed_profiles": {
+    "flash-stm32": {
+      "resource_type":"deploy",
+      "command":["st-flash","write","{artifact}","0x08000000"]
+    },
+    "gdb-local": {
+      "resource_type":"tunnel",
+      "host":"127.0.0.1",
+      "port":3333,
+      "command":["openocd","-f","local.cfg"]
+    }
+  }
+}
+```
+
+The heartbeat reports only profile IDs/types and public direct metadata. Commands, environment,
+credentials and API keys remain local. The Agent rejects an unapproved destination/profile, duplicate
+resource key, version downgrade, altered payload or invalid signature without exposing the managed
+route. To stop centrally managed resources while keeping history, publish an empty resource list.
+
+Managed config files, candidates, backups and journals are mode `0600` on POSIX. On Windows, they are
+restricted to SYSTEM and Administrators with inheritance disabled. Do not delete a pending journal and
+backup pair: on restart the Agent restores an uncommitted generation or resumes an idempotent committed
+apply report.
+
+## Browser terminal upgrade and operation
+
+Upgrade the Hub and database first, then reinstall/replace the Agent runtime on rigs that expose
+browser SSH/Telnet. Keep the existing Agent identity and local configuration. After restart, confirm
+the Agent is online before mapping `ssh` or `telnet` resources to targets.
+
+For each browser connection, the Hub assigns a monotonically increasing terminal generation. That
+generation is attached to open, resume, read, write, resize and close operations. The Agent rejects
+older operations and serializes generation checks with the actual channel action, preventing a late
+disconnect from terminating a newer resumed terminal. Raw tunnel and system-cleanup operations carry
+an explicit transport marker; legacy marker-free raw operations remain compatible.
 
 ### Read-only or NFS root
 

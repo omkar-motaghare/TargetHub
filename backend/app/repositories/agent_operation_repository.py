@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.agent_operation import AgentOperation
+from app.models.session import TargetSession
 
 
 class AgentOperationRepository:
@@ -40,6 +43,14 @@ class AgentOperationRepository:
         self.db.refresh(entry)
         return entry
 
+    def clear_terminal_payload(self, operation_id: str) -> None:
+        self.db.execute(
+            update(AgentOperation)
+            .where(AgentOperation.id == operation_id)
+            .values(params={}, result_data={})
+        )
+        self.db.commit()
+
     def claim_next(
         self,
         *,
@@ -66,20 +77,51 @@ class AgentOperationRepository:
         )
         candidates = list(self.db.scalars(statement.limit(5)).all())
         for operation in candidates:
-            previous_status = operation.status
-            # Conditional update: only one poller (any worker/process) can win the claim.
+            claim_guard = self._claim_guard(operation)
+            dispatch_params = deepcopy(operation.params or {})
+            consume_auth = (
+                operation.operation == "open"
+                and dispatch_params.get("protocol") == "ssh"
+                and not dispatch_params.get("resume")
+                and "auth" in dispatch_params
+            )
+            persisted_params = (
+                {key: value for key, value in dispatch_params.items() if key != "auth"}
+                if consume_auth
+                else dispatch_params
+            )
+            # Claiming and consuming one-time auth must be atomic across Hub workers.
             claimed = self.db.execute(
                 update(AgentOperation)
-                .where(
-                    AgentOperation.id == operation.id,
-                    AgentOperation.status == previous_status,
+                .where(claim_guard)
+                .values(
+                    status="in_progress",
+                    dispatched_at=now,
+                    lease_expires_at=lease_expires_at,
+                    params=persisted_params,
                 )
-                .values(status="in_progress", dispatched_at=now, lease_expires_at=lease_expires_at)
+                .execution_options(synchronize_session=False)
             ).rowcount
             self.db.commit()
             if claimed == 1:
-                return self.get(operation.id)
+                dispatch = self.get(operation.id)
+                if dispatch is not None and consume_auth:
+                    set_committed_value(dispatch, "params", dispatch_params)
+                return dispatch
         return None
+
+    @staticmethod
+    def _claim_guard(operation: AgentOperation):
+        guard = and_(
+            AgentOperation.id == operation.id,
+            AgentOperation.status == operation.status,
+        )
+        if operation.status == "in_progress":
+            guard = and_(
+                guard,
+                AgentOperation.lease_expires_at == operation.lease_expires_at,
+            )
+        return guard
 
     def expire_stale(self, *, agent_id: str, now: datetime, pending_before: datetime) -> int:
         """Time out operations whose lease lapsed or that nobody claimed in time."""
@@ -105,6 +147,18 @@ class AgentOperationRepository:
                 completed_at=now,
                 lease_expires_at=None,
             )
+        )
+        terminal_sessions = select(TargetSession.id).where(
+            TargetSession.capability_type.in_(("ssh", "telnet"))
+        )
+        self.db.execute(
+            update(AgentOperation)
+            .where(
+                AgentOperation.agent_id == agent_id,
+                AgentOperation.session_id.in_(terminal_sessions),
+                AgentOperation.status == "timed_out",
+            )
+            .values(params={}, result_data={})
         )
         self.db.commit()
         return result.rowcount

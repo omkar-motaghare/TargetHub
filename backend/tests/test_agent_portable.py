@@ -11,7 +11,7 @@ import json
 import sys
 import threading
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -64,11 +64,12 @@ def test_unknown_serial_path_is_refused(agent):
     assert result["success"] is False
 
 
-def test_power_and_deploy_need_local_configuration(agent):
+def test_power_is_unsupported_and_deploy_needs_local_configuration(agent):
     router = agent.OperationRouter({"resources": []})
-    for kind in ("power", "deploy"):
-        result = router.execute({"resource_key": f"{kind}:x", "resource_type": kind, "operation": "status"})
-        assert result == {"success": False, "message": "Resource is not configured on this Agent"}
+    power = router.execute({"resource_key": "power:x", "resource_type": "power", "operation": "status"})
+    assert power == {"success": False, "message": "Unsupported resource type 'power'"}
+    deploy = router.execute({"resource_key": "deploy:x", "resource_type": "deploy", "operation": "status"})
+    assert deploy == {"success": False, "message": "Resource is not configured on this Agent"}
 
 
 def test_deploy_runs_configured_command_after_checksum(agent, artifact_server, tmp_path):
@@ -93,3 +94,69 @@ def test_config_round_trip(agent, tmp_path):
     agent.save_config(path, {"targethub_url": "https://hub.example", "resources": []})
     assert json.loads(path.read_text())["targethub_url"] == "https://hub.example"
     assert agent.load_config(path)["targethub_url"] == "https://hub.example"
+
+
+def test_load_config_accepts_windows_powershell_utf8_bom(agent, tmp_path):
+    path = tmp_path / "agent.json"
+    path.write_bytes(
+        b"\xef\xbb\xbf"
+        + json.dumps({"targethub_url": "http://hub:5051", "enrollment_token": "token"}).encode("utf-8")
+    )
+
+    assert agent.load_config(path)["targethub_url"] == "http://hub:5051"
+
+
+def test_hub_api_requests_bypass_system_proxy(agent, monkeypatch):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.server.received_path = self.path
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *args):
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    try:
+        result = agent.api_request(
+            f"http://127.0.0.1:{server.server_port}/api/v1/agents/enroll",
+            {"token": "test"},
+        )
+        assert result == {"ok": True}
+        assert server.received_path == "/api/v1/agents/enroll"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+
+def test_enroll_only_mode_exits_after_saving_credential(agent, tmp_path, monkeypatch):
+    config_path = tmp_path / "agent.json"
+    config = {"targethub_url": "http://hub:5051", "enrollment_token": "token", "allow_insecure_http": True}
+    agent.save_config(config_path, config)
+
+    def fake_enroll(current, path, request_timeout):
+        current["agent_id"] = "agent-1"
+        current["credential"] = "credential"
+        current.pop("enrollment_token", None)
+        agent.save_config(path, current)
+
+    monkeypatch.setattr(agent, "enroll", fake_enroll)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["targethub-agent", "--config", str(config_path), "--enroll-only"],
+    )
+
+    assert agent.main() == 0
+    saved = agent.load_config(config_path)
+    assert saved["agent_id"] == "agent-1"
+    assert "enrollment_token" not in saved

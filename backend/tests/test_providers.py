@@ -204,23 +204,16 @@ def test_debugger_real_actions_flow(monkeypatch):
 
 
 def test_power_real_reports_unreachable_controller(monkeypatch):
-    provider = registry.build_provider(
-        "power",
-        "pdu-real-1",
-        {
-            "mode": "real",
-            "controller_url": "http://power.local",
-            "outlet_id": "outlet-1",
-        },
-    )
-
-    def _unreachable(*_args, **_kwargs):
-        raise urllib.error.URLError("no route")
-
-    monkeypatch.setattr("urllib.request.urlopen", _unreachable)
-    result = provider.execute("status")
-    assert result.success is False
-    assert "unreachable" in result.message.lower()
+    with pytest.raises(ValueError, match="generic HTTP power is no longer supported"):
+        registry.build_provider(
+            "power",
+            "pdu-real-1",
+            {
+                "mode": "real",
+                "controller_url": "http://power.local",
+                "outlet_id": "outlet-1",
+            },
+        )
 
 
 def test_registry_validates_all_real_provider_configs():

@@ -227,8 +227,13 @@ def test_expired_session_is_rejected():
 
 
 def test_unsupported_operation_is_rejected():
-    session = FakeSession("s1", "user1", "t1", "power", "pdu-1")
-    gateway, _ = _gateway([session], [_bound_power_target()])
+    session = FakeSession(
+        "s1", "user1", "t1", "power", "pdu-1", agent_id=None, resource_id=None
+    )
+    gateway, _ = _gateway(
+        [session],
+        [_server_hosted(_bound_power_target(provider_config={"driver": "simulated"}))],
+    )
     with pytest.raises(ConflictResource, match="not supported"):
         gateway.execute("s1", "user1", "fly")
 
@@ -299,6 +304,9 @@ def test_network_real_exec_through_gateway(monkeypatch):
             "allowed_commands": ["uname -a"],
         },
     )
+    _server_hosted(target)
+    session.agent_id = None
+    session.resource_id = None
 
     class _Response:
         def __init__(self, body: str):

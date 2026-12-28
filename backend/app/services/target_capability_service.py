@@ -97,12 +97,18 @@ class TargetCapabilityService:
         next_agent_id = kwargs.get("agent_id", capability.agent_id)
         next_resource_id = kwargs.get("resource_id", capability.resource_id)
         next_enabled = kwargs.get("enabled", capability.enabled)
+        binding_changed = (
+            next_capability_type != capability.capability_type
+            or next_agent_id != capability.agent_id
+            or next_resource_id != capability.resource_id
+        )
+        requires_available_resource = next_enabled and (binding_changed or not capability.enabled)
 
         self._validate_mapping(
             capability_type=next_capability_type,
             agent_id=next_agent_id,
             resource_id=next_resource_id,
-            enabled=next_enabled,
+            enabled=requires_available_resource,
         )
         next_provider_key = kwargs.get("provider_key", capability.provider_key)
         next_provider_config = kwargs.get("provider_config", capability.provider_config)

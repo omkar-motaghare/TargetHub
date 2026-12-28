@@ -98,6 +98,32 @@ def test_cycle_and_reset_are_off_then_on(dd, api_key):
     assert [cmd["state"] for cmd in state.commands] == ["ON", "OFF", "ON"]
 
 
+def test_node_23_relays_6_through_10_follow_authoritative_contract(api_key):
+    state = dd_mock_server.DDState(
+        MAC,
+        nodes=23,
+        endpoints=10,
+        confirm_delay=0.01,
+        api_key="dd-secret",
+    )
+    server = dd_mock_server.serve("127.0.0.1", 0, state, quiet=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        for endpoint in range(6, 11):
+            provider = _provider(url, node_id=23, endpoint=endpoint)
+            result = provider.execute("on")
+            assert result.success, result.message
+            assert result.data["confirmed"] is True
+            assert result.data["node_id"] == 23
+            assert result.data["endpoint"] == endpoint
+            assert state.endpoints[(23, endpoint)]["current_state"] == "ON"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
 @pytest.mark.parametrize(
     ("setup", "expected"),
     [
@@ -217,6 +243,22 @@ def test_config_requires_explicit_opt_in_for_http_api_key():
     }
     with pytest.raises(ValueError, match="allow_insecure_http"):
         build_dd_config(cfg)
+
+
+@pytest.mark.parametrize("hub_mac", ["441D64C0B6B4", "44:1D:64:C0:B6:B4", "44-1D-64-C0-B6-B4"])
+def test_config_normalizes_hub_mac_for_dd_api(hub_mac):
+    config = build_dd_config(
+        {
+            "driver": "dd",
+            "base_url": "http://10.91.123.139:5001",
+            "hub_mac": hub_mac,
+            "node_id": 1,
+            "endpoint": 6,
+            "allow_insecure_http": True,
+        }
+    )
+
+    assert config.hub_mac == "441D64C0B6B4"
 
 
 def test_server_only_lab_without_agents(dd, api_key, tmp_path, monkeypatch):

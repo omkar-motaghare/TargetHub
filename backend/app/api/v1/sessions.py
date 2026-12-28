@@ -20,6 +20,7 @@ from app.repositories.serial_log_repository import SerialLogRepository
 from app.repositories.session_repository import SessionRepository
 from app.repositories.target_repository import TargetRepository
 from app.schemas.session import SessionCreate, SessionPublicResponse, SessionResponse
+from app.schemas.terminal import OperationStatusResponse
 from app.services.agent_operation_service import AgentOperationService
 from app.services.artifact_service import ArtifactService
 from app.services.audit_service import AuditService
@@ -167,14 +168,16 @@ def session_operations(
     return scrub(gateway.operations_for(session_id, user.username), user)
 
 
-@router.get("/{session_id}/operations/{operation_id}")
+@router.get("/{session_id}/operations/{operation_id}", response_model=OperationStatusResponse)
 def session_operation_status(
     session_id: str,
     operation_id: str,
     gateway: Gateway,
+    response: Response,
     user=Depends(get_current_user),
 ):
     """Status/result of an operation submitted with ``wait=false``."""
+    response.headers["Cache-Control"] = "no-store"
     return gateway.operation_status(
         session_id, user.username, operation_id, is_admin=is_admin_user(user)
     )

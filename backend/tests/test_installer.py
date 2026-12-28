@@ -126,9 +126,9 @@ def test_installer_stages_custom_paths_and_hardened_unit(tmp_path, hub_url):
     config = next((tmp_path / "srv/targethub/config").glob("*.json"))
     assert stat.S_IMODE(config.stat().st_mode) == 0o600
     unit = (tmp_path / "srv/targethub/systemd/targethub-agent@.service").read_text()
-    assert "ExecStart=/usr/bin/python3 /srv/targethub/bin/targethub_agent.py" in unit
+    assert "ExecStart=/srv/targethub/bin/venv/bin/python /srv/targethub/bin/targethub_agent.py" in unit
     assert "--config /srv/targethub/config/%i.json" in unit
-    assert "ReadWritePaths=/srv/targethub/config -/sys/class/gpio" in unit
+    assert "ReadWritePaths=/srv/targethub/config" in unit
     assert "UMask=0077" in unit
 
 

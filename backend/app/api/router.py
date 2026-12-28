@@ -16,6 +16,7 @@ from app.api.v1.system import router as system_router
 from app.api.v1.target_capabilities import router as target_capabilities_router
 from app.api.v1.targets import router as targets_router
 from app.api.v1.teams import router as teams_router
+from app.api.v1.terminal_ws import router as terminal_ws_router
 from app.api.v1.transcripts import router as transcripts_router
 from app.api.v1.tunnel_ws import router as tunnel_ws_router
 
@@ -27,6 +28,7 @@ api_router.include_router(reservations_router)
 api_router.include_router(sessions_router)
 api_router.include_router(serial_ws_router)
 api_router.include_router(tunnel_ws_router)
+api_router.include_router(terminal_ws_router)
 api_router.include_router(providers_router)
 api_router.include_router(agents_router)
 api_router.include_router(auth_router)

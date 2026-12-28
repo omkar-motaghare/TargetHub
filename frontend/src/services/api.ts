@@ -1,6 +1,9 @@
 import type {
   Agent,
+  AgentConfigState,
+  AgentConfigVersion,
   AgentEnrollment,
+  AgentManagedConfig,
   ApiToken,
   AppNotification,
   AuditEntry,
@@ -345,9 +348,8 @@ export const revokeApiToken = (tokenId: string) =>
 
 // ---------------------------------------------------------------- targets
 
-export const listTargets = (params: { tag?: string; lab?: string } = {}) =>
+export const listTargets = (params: { lab?: string } = {}) =>
   request<Target[]>(withQuery('/targets', params), {}, 'Failed to list targets')
-export const listTags = () => request<string[]>('/targets/tags', {}, 'Failed to list tags')
 export const getTarget = (targetId: string) => request<Target>(`/targets/${targetId}`, {}, 'Failed to load target details')
 export const createTarget = (input: TargetCreateInput) => request<Target>('/targets', json(input), 'Failed to create target')
 export const updateTarget = (targetId: string, input: TargetUpdateInput) =>
@@ -435,8 +437,6 @@ export const reservationCalendar = (params: { from?: string; to?: string; target
 export const createReservation = (input: { target_id: string; starts_at: string; ends_at: string; note?: string | null }) =>
   request<Reservation>('/reservations', json(input), 'Failed to create reservation')
 
-export const reserveAny = (input: { tag: string; duration_minutes: number; starts_at?: string; note?: string | null }) =>
-  request<Reservation>('/reservations/any', json(input), 'Failed to reserve a target')
 
 export const extendReservation = (reservationId: string, extend_minutes: number) =>
   request<Reservation>(`/reservations/${reservationId}/extend`, json({ extend_minutes }), 'Failed to extend reservation')
@@ -510,6 +510,11 @@ export function serialSocketUrl(sessionId: string): string {
   return `${base.replace(/^http/, 'ws')}/sessions/${sessionId}/serial/ws`
 }
 
+export function terminalSocketUrl(sessionId: string): string {
+  const base = API_BASE.startsWith('http') ? API_BASE : `${window.location.origin}${API_BASE}`
+  return `${base.replace(/^http/, 'ws')}/sessions/${sessionId}/terminal/ws`
+}
+
 // ---------------------------------------------------------------- agents
 
 export const listAgents = () => request<Agent[]>('/agents', {}, 'Failed to list agents')
@@ -520,6 +525,16 @@ export const disableAgent = (agentId: string) => request<Agent>(`/agents/${agent
 export const enableAgent = (agentId: string) => request<Agent>(`/agents/${agentId}/enable`, { method: 'POST' }, 'Failed to enable agent')
 export const revokeAgentCredential = (agentId: string) =>
   request<Agent>(`/agents/${agentId}/revoke-credential`, { method: 'POST' }, 'Failed to revoke agent credential')
+export const getAgentConfig = (agentId: string) =>
+  request<AgentConfigState>(`/agents/${agentId}/config`, {}, 'Failed to load agent configuration')
+export const listAgentConfigVersions = (agentId: string) =>
+  request<AgentConfigVersion[]>(`/agents/${agentId}/config/versions`, {}, 'Failed to load configuration history')
+export const publishAgentConfig = (agentId: string, expectedVersion: number, config: AgentManagedConfig) =>
+  request<AgentConfigState>(
+    `/agents/${agentId}/config`,
+    put({ expected_version: expectedVersion, config }),
+    'Failed to publish agent configuration',
+  )
 
 export const listAuditEntries = (
   params: { user_id?: string; target_id?: string; session_id?: string; action?: string; limit?: number } = {},

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models.agent import AgentResource
@@ -10,7 +10,7 @@ from app.models.agent_operation import AgentOperation
 from app.models.session import TargetSession
 
 # Capability types whose Agent keeps per-session hardware state (an open port).
-AGENT_STATEFUL_CAPABILITIES = {"serial", "tunnel"}
+AGENT_STATEFUL_CAPABILITIES = {"serial", "tunnel", "ssh", "telnet"}
 
 
 class SessionRepository:
@@ -84,6 +84,24 @@ class SessionRepository:
             self.db.commit()
         return len(sessions)
 
+    def reserve_terminal_generation(self, session_id: str) -> int:
+        statement = (
+            update(TargetSession)
+            .where(
+                TargetSession.id == session_id,
+                TargetSession.status == "active",
+            )
+            .values(
+                terminal_generation=TargetSession.terminal_generation + 1,
+            )
+            .returning(TargetSession.terminal_generation)
+        )
+        generation = self.db.execute(statement).scalar_one_or_none()
+        self.db.commit()
+        if generation is None:
+            raise ValueError("Terminal session is no longer active")
+        return int(generation)
+
     def close(self, session: TargetSession, now: datetime, status: str = "closed") -> TargetSession:
         """End one session and queue release of any Agent-held hardware."""
         session.status = status
@@ -116,7 +134,16 @@ class SessionRepository:
                     resource_type=resource.resource_type,
                     resource_metadata=resource.resource_metadata or {},
                     operation="close",
-                    params={"cleanup": True},
+                    params={
+                        "cleanup": True,
+                        **(
+                            {"transport": "terminal"}
+                            if session.capability_type in {"ssh", "telnet"}
+                            else {"transport": "raw"}
+                            if session.capability_type == "tunnel"
+                            else {}
+                        ),
+                    },
                     status="pending",
                     requested_by="system",
                     detached=True,

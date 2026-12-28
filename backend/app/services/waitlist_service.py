@@ -1,4 +1,4 @@
-"""Waitlist: queue for a busy target (or any target with a tag); auto-reserve when free."""
+"""Waitlist for a specific busy target; auto-reserve when it becomes free."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app.repositories.target_repository import TargetRepository
 from app.services.lab_settings import LabSettings
 from app.services.notifier import Notifier
 from app.services.reservation_service import ReservationService
-from app.services.team_service import can_use_target, ensure_can_use
+from app.services.team_service import ensure_can_use
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -45,37 +45,29 @@ class WaitlistService:
         self,
         user_id: str,
         *,
-        target_id: str | None,
-        tag: str | None,
+        target_id: str,
         duration_minutes: int,
         note: str | None = None,
         privileged: bool = False,
     ) -> WaitlistEntry:
-        if bool(target_id) == bool(tag):
-            raise ConflictResource("Join the waitlist for exactly one of target_id or tag")
+        if not target_id:
+            raise ConflictResource("target_id is required")
         if duration_minutes > self.policy.max_duration_minutes:
             raise ConflictResource(
                 f"Reservations are limited to {self.policy.max_duration_minutes} minutes by lab policy"
             )
-        if target_id:
-            target = self.targets.get(target_id)
-            if target is None:
-                raise ResourceNotFound("Target", target_id)
-            if not target.enabled or target.status == "retired":
-                raise ConflictResource("Target is not reservable")
-            if not privileged:
-                ensure_can_use(self.db, target, user_id)
-        elif not [
-            item
-            for item in self.targets.list(tag=tag)
-            if privileged or can_use_target(self.db, item.id, user_id)
-        ]:
-            raise ResourceNotFound("Target with tag", tag or "")
+        target = self.targets.get(target_id)
+        if target is None:
+            raise ResourceNotFound("Target", target_id)
+        if not target.enabled or target.status == "retired":
+            raise ConflictResource("Target is not reservable")
+        if not privileged:
+            ensure_can_use(self.db, target, user_id)
         duplicate = self.db.scalar(
             select(WaitlistEntry).where(
                 WaitlistEntry.user_id == user_id,
                 WaitlistEntry.status == "waiting",
-                WaitlistEntry.target_id == target_id if target_id else WaitlistEntry.tag == tag,
+                WaitlistEntry.target_id == target_id,
             )
         )
         if duplicate is not None:
@@ -83,7 +75,7 @@ class WaitlistService:
         entry = WaitlistEntry(
             user_id=user_id,
             target_id=target_id,
-            tag=tag,
+            tag=None,
             duration_minutes=duration_minutes,
             note=note,
             status="waiting",
@@ -109,21 +101,18 @@ class WaitlistService:
         if user_id:
             statement = statement.where(WaitlistEntry.user_id == user_id)
         if target_id:
-            target = self.targets.get(target_id)
-            tags = list(target.tags or []) if target else []
-            condition = WaitlistEntry.target_id == target_id
-            if tags:
-                condition = condition | WaitlistEntry.tag.in_(tags)
-            statement = statement.where(condition)
+            statement = statement.where(WaitlistEntry.target_id == target_id)
         if active_only:
             statement = statement.where(WaitlistEntry.status == "waiting")
         return list(self.db.scalars(statement).all())
 
     def position(self, entry: WaitlistEntry) -> int:
-        """1-based place in its queue (same target, or same tag); 0 when not waiting."""
+        """1-based place in its target queue; 0 when not waiting."""
         if entry.status != "waiting":
             return 0
-        same_queue = WaitlistEntry.target_id == entry.target_id if entry.target_id else WaitlistEntry.tag == entry.tag
+        if not entry.target_id:
+            return 0
+        same_queue = WaitlistEntry.target_id == entry.target_id
         ahead = self.db.scalars(
             select(WaitlistEntry.id).where(
                 same_queue, WaitlistEntry.status == "waiting", WaitlistEntry.created_at <= entry.created_at
@@ -173,9 +162,7 @@ class WaitlistService:
                         note=entry.note or "via waitlist",
                     )
                 else:
-                    reservation = service.reserve_any(
-                        entry.tag, entry.user_id, entry.duration_minutes, now, note=entry.note or "via waitlist"
-                    )
+                    reservation = None
             except (ConflictResource, ResourceNotFound):
                 reservation = None
             except Exception as exc:  # pragma: no cover - keep the queue moving

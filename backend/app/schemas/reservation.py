@@ -35,21 +35,13 @@ class ReservationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ReserveAnyRequest(BaseModel):
-    tag: str = Field(min_length=1, max_length=64)
-    duration_minutes: int = Field(ge=5, le=60 * 24 * 31)
-    starts_at: datetime | None = None
-    note: str | None = Field(default=None, max_length=500)
-
-
 class ExtendRequest(BaseModel):
     ends_at: datetime | None = None
     extend_minutes: int | None = Field(default=None, ge=1, le=60 * 24)
 
 
 class WaitlistJoin(BaseModel):
-    target_id: str | None = None
-    tag: str | None = Field(default=None, max_length=64)
+    target_id: str = Field(min_length=1)
     duration_minutes: int = Field(default=60, ge=5, le=60 * 24 * 31)
     note: str | None = Field(default=None, max_length=500)
 
@@ -57,8 +49,7 @@ class WaitlistJoin(BaseModel):
 class WaitlistResponse(BaseModel):
     id: str
     user_id: str
-    target_id: str | None = None
-    tag: str | None = None
+    target_id: str
     duration_minutes: int
     note: str | None = None
     status: str

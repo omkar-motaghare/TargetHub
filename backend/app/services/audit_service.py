@@ -44,6 +44,24 @@ class AuditService:
         except Exception as exc:  # pragma: no cover - defensive best-effort audit
             logger.warning(f"Failed to record audit event '{action}': {exc}")
 
+    def stage_required(
+        self,
+        action: str,
+        user_id: str | None = None,
+        target_id: str | None = None,
+        detail: str | None = None,
+    ) -> AuditLog:
+        """Stage a mandatory audit event in the caller's database transaction."""
+        return self.repository.stage(
+            AuditLog(
+                action=action,
+                user_id=user_id,
+                target_id=target_id,
+                success=True,
+                detail=detail,
+            )
+        )
+
     def list(self, user_id=None, target_id=None, session_id=None, action=None, limit=200):
         return self.repository.list(
             user_id=user_id,

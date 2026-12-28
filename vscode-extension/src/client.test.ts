@@ -100,12 +100,13 @@ describe('HubClient serial and reservations', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('wait_ms=2000')
   })
 
-  it('extends and reserves by tag', async () => {
+  it('extends and reserves a target', async () => {
     const { hub, fetchMock } = clientWith(() => respond({ id: 'r1' }))
     await hub.extend('r1', 30)
-    await hub.reserveAny('nucleo', 60)
+    await hub.reserve('target-1', 60)
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ extend_minutes: 30 })
-    expect(String(fetchMock.mock.calls[1][0])).toContain('/reservations/any')
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/reservations')
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toMatchObject({ target_id: 'target-1' })
   })
 })
 

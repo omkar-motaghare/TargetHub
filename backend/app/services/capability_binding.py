@@ -19,7 +19,19 @@ def _resource_type_is_compatible(capability_type: str, resource_type: str) -> bo
     family = registry.CAPABILITY_PROVIDERS.get(normalized_capability)
     if family is None:
         return False
+    if family == "terminal":
+        return normalized_resource == "tunnel"
     return normalized_resource in {normalized_capability, family}
+
+
+def _validate_terminal_protocol(capability_type: str, resource) -> None:
+    if capability_type not in {"ssh", "telnet"}:
+        return
+    protocol = (getattr(resource, "resource_metadata", None) or {}).get("protocol")
+    if protocol is not None and protocol != capability_type:
+        raise ConflictResource(
+            f"Selected tunnel protocol '{protocol}' does not match capability '{capability_type}'"
+        )
 
 
 def validate_capability_mapping_inputs(
@@ -45,6 +57,7 @@ def validate_capability_mapping_inputs(
             f"Selected resource type '{resource.resource_type}' is incompatible "
             f"with capability '{capability_type}'"
         )
+    _validate_terminal_protocol(capability_type, resource)
 
     if _is_simulated_resource(resource) and not registry.simulation_allowed():
         raise ConflictResource(
@@ -102,6 +115,7 @@ def validate_capability_runtime_binding(capability, now: datetime | None = None)
             f"Configured resource type '{resource.resource_type}' is incompatible "
             f"with capability '{capability.capability_type}'"
         )
+    _validate_terminal_protocol(capability.capability_type, resource)
 
     now = now or datetime.now(UTC)
     if agent.status != "online":

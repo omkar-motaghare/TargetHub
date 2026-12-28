@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 
@@ -188,3 +189,49 @@ def test_create_capability_allows_unavailable_resource_when_disabled():
         enabled=False,
     )
     assert created.enabled is False
+
+
+def test_update_preserves_existing_enabled_mapping_when_resource_temporarily_unavailable():
+    service = _service(resource_available=False)
+    capability = SimpleNamespace(
+        capability_type="serial",
+        agent_id="a1",
+        resource_id="r1",
+        enabled=True,
+        provider_key="serial-demo",
+        provider_config={},
+    )
+    service.get_capability = lambda _target_id, _capability_id: capability
+
+    updated = service.update_capability(
+        "t1",
+        "c1",
+        agent_id="a1",
+        resource_id="r1",
+        enabled=True,
+        name="Serial Console",
+    )
+
+    assert updated.name == "Serial Console"
+
+
+def test_update_rejects_selecting_unavailable_resource():
+    service = _service(resource_available=False)
+    capability = SimpleNamespace(
+        capability_type="serial",
+        agent_id=None,
+        resource_id=None,
+        enabled=True,
+        provider_key=None,
+        provider_config={},
+    )
+    service.get_capability = lambda _target_id, _capability_id: capability
+
+    with pytest.raises(ConflictResource, match="unavailable"):
+        service.update_capability(
+            "t1",
+            "c1",
+            agent_id="a1",
+            resource_id="r1",
+            enabled=True,
+        )

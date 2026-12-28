@@ -17,7 +17,11 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy
 import hashlib
+import hmac
+import io
+import ipaddress
 import json
 import logging
 import os
@@ -27,6 +31,7 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -39,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 from glob import glob
 from pathlib import Path
 
-AGENT_VERSION = "0.2.0"
+AGENT_VERSION = "0.3.0"
 IS_WINDOWS = sys.platform.startswith("win")
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -59,6 +64,20 @@ except Exception:  # pragma: no cover - depends on host
     _pyserial = None
     _list_ports = None
 
+try:  # terminal dependency, installed by the Agent installer
+    import paramiko as _paramiko
+except Exception:  # pragma: no cover - depends on host
+    _paramiko = None
+
+try:  # terminal-auth dependency, installed alongside Paramiko
+    from cryptography.hazmat.primitives import hashes as _crypto_hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF as _HKDF
+except Exception:  # pragma: no cover - depends on host
+    _crypto_hashes = None
+    _AESGCM = None
+    _HKDF = None
+
 log = logging.getLogger("targethub-agent")
 
 DEFAULT_INTERVAL = 15
@@ -66,6 +85,7 @@ DEFAULT_REQUEST_TIMEOUT = 15
 DEFAULT_OPERATION_POLL_WAIT_SECONDS = 10
 DEFAULT_MAX_CONCURRENT_OPERATIONS = 8
 DEFAULT_SERIAL_IDLE_TIMEOUT = 900
+DEFAULT_TERMINAL_IDLE_TIMEOUT = 30
 MAX_RETRY_DELAY = 120
 MAX_SERIAL_READ_SIZE = 65536
 MAX_SERIAL_READ_WAIT_SECONDS = 5.0
@@ -76,6 +96,9 @@ MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
 DEFAULT_DEPLOY_TIMEOUT = 300
 DEFAULT_TUNNEL_START_TIMEOUT = 10.0
 MAX_TUNNEL_WRITE_BYTES = 65536
+MAX_TELNET_IAC_BUFFER_BYTES = 16384
+TERMINAL_CONNECT_TIMEOUT = 10.0
+TERMINAL_BUFFER_BYTES = 1024 * 1024
 DEFAULT_GPIO_BASE = "/sys/class/gpio"
 DEFAULT_CONFIG_PATH = (
     r"C:\ProgramData\TargetHub\agent\config.json" if IS_WINDOWS else "/etc/targethub-agent/config.json"
@@ -91,18 +114,106 @@ SUPPORTED_BAUDRATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 2304
 
 
 def load_config(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def _secure_path(path: Path) -> None:
+    if os.path.lexists(path):
+        stat_result = path.lstat()
+        if stat.S_ISLNK(stat_result.st_mode) or stat_result.st_nlink != 1:
+            raise RuntimeError(f"Refusing to replace linked path: {path}")
+        if not IS_WINDOWS and stat_result.st_uid != os.geteuid():
+            raise RuntimeError(f"Refusing to replace path not owned by this service: {path}")
+        if IS_WINDOWS and getattr(stat_result, "st_file_attributes", 0) & 0x400:
+            raise RuntimeError(f"Refusing to replace Windows reparse point: {path}")
+
+
+def _windows_restrict_file(path: Path) -> None:
+    if not IS_WINDOWS:
+        return
+    completed = subprocess.run(
+        [
+            "icacls",
+            str(path),
+            "/inheritance:r",
+            "/grant:r",
+            "SYSTEM:F",
+            "Administrators:F",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError("Unable to apply restrictive Windows ACL to Agent state")
+
+
+def _fsync_directory(path: Path) -> None:
+    if IS_WINDOWS:
+        return
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _write_secure_file(path: Path, content: bytes, *, replace: bool = True) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parent_stat = path.parent.lstat()
+    if stat.S_ISLNK(parent_stat.st_mode):
+        raise RuntimeError(f"Refusing to use linked config directory: {path.parent}")
+    if not IS_WINDOWS and parent_stat.st_uid != os.geteuid():
+        raise RuntimeError(f"Refusing to use config directory not owned by this service: {path.parent}")
+    if IS_WINDOWS and getattr(parent_stat, "st_file_attributes", 0) & 0x400:
+        raise RuntimeError(f"Refusing to use Windows reparse-point config directory: {path.parent}")
+    _secure_path(path)
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    temporary = Path(temporary_name)
+    try:
+        if not IS_WINDOWS:
+            os.fchmod(descriptor, 0o600)
+        _windows_restrict_file(temporary)
+        with os.fdopen(descriptor, "wb") as stream:
+            descriptor = -1
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if replace:
+            _secure_path(path)
+            os.replace(temporary, path)
+            _fsync_directory(path.parent)
+        else:
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(str(path))
+            os.rename(temporary, path)
+            _fsync_directory(path.parent)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _write_secure_json(path: Path, value: dict) -> None:
+    _write_secure_file(
+        path,
+        json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2).encode("utf-8"),
+    )
 
 
 def save_config(path: Path, config: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(config, indent=2), encoding="utf-8")
-    try:
-        os.chmod(temporary, 0o600)
-    except OSError:  # pragma: no cover - e.g. some Windows filesystems
-        pass
-    temporary.replace(path)
+    persisted = copy.deepcopy(config)
+    persisted.pop("_managed_routes_ready", None)
+    _write_secure_json(path, persisted)
+
+
+def canonical_json(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
 
 
 def configure_tls(config: dict) -> None:
@@ -154,7 +265,11 @@ def api_request(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context) as response:
+        handlers: list = [urllib.request.ProxyHandler({})]
+        if url.startswith("https://"):
+            handlers.append(urllib.request.HTTPSHandler(context=_ssl_context))
+        opener = urllib.request.build_opener(*handlers)
+        with opener.open(request, timeout=timeout) as response:
             body = response.read().decode("utf-8")
             return json.loads(body) if body else {}
     except urllib.error.HTTPError as exc:
@@ -162,6 +277,402 @@ def api_request(
         raise RuntimeError(f"TargetHub request failed ({exc.code}): {detail}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Unable to reach TargetHub: {exc.reason}") from exc
+
+
+class ManagedConfigValidationError(ValueError):
+    pass
+
+
+def _managed_paths(config_path: Path) -> dict[str, Path]:
+    return {
+        "journal": config_path.with_name(f"{config_path.name}.managed-journal.json"),
+        "active": config_path.with_name(f"{config_path.name}.managed-active.json"),
+        "backup": config_path.with_name(f"{config_path.name}.managed-backup.json"),
+        "candidate": config_path.with_name(f"{config_path.name}.managed-candidate.json"),
+    }
+
+
+def _load_managed_json(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    _secure_path(path)
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ManagedConfigValidationError(f"Invalid managed state file: {path.name}")
+    return value
+
+
+def _config_digest(config: dict) -> str:
+    return hashlib.sha256(canonical_json(config)).hexdigest()
+
+
+def _decode_config_key(value: str) -> bytes:
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except (ValueError, base64.binascii.Error) as exc:
+        raise ManagedConfigValidationError("Invalid config signing key") from exc
+    if len(raw) != 32:
+        raise ManagedConfigValidationError("Invalid config signing key")
+    return raw
+
+
+def _strict_keys(value: object, required: set[str]) -> dict:
+    if not isinstance(value, dict) or set(value) != required:
+        raise ManagedConfigValidationError("Managed config contains unknown or missing fields")
+    return value
+
+
+def validate_managed_config(value: object) -> dict:
+    config = _strict_keys(value, {"schema_version", "resources"})
+    if config["schema_version"] != 1 or isinstance(config["schema_version"], bool):
+        raise ManagedConfigValidationError("Unsupported managed config schema")
+    resources = config["resources"]
+    if not isinstance(resources, list) or len(resources) > 256:
+        raise ManagedConfigValidationError("Managed resources must be a bounded list")
+    keys: set[str] = set()
+    for item in resources:
+        resource = _strict_keys(
+            item, {"resource_key", "resource_type", "display_name", "metadata"}
+        )
+        resource_key = resource["resource_key"]
+        display_name = resource["display_name"]
+        resource_type = resource["resource_type"]
+        if (
+            not isinstance(resource_key, str)
+            or not resource_key.strip()
+            or len(resource_key) > 255
+            or not isinstance(display_name, str)
+            or not display_name.strip()
+            or len(display_name) > 255
+        ):
+            raise ManagedConfigValidationError("Managed resource names must be nonblank")
+        if resource_key in keys:
+            raise ManagedConfigValidationError("Managed resource keys must be unique")
+        keys.add(resource_key)
+        metadata = resource["metadata"]
+        if resource_type == "tunnel":
+            if not isinstance(metadata, dict):
+                raise ManagedConfigValidationError("Invalid tunnel metadata")
+            if (
+                set(metadata) == {"host", "port", "protocol"}
+                or set(metadata) == {"host", "port", "protocol", "host_key_sha256"}
+            ):
+                host = metadata["host"]
+                port = metadata["port"]
+                protocol = metadata.get("protocol")
+                if (
+                    not isinstance(host, str)
+                    or not host.strip()
+                    or len(host) > 255
+                    or isinstance(port, bool)
+                    or not isinstance(port, int)
+                    or not 0 < port < 65536
+                    or protocol not in {"tcp", "ssh", "telnet"}
+                ):
+                    raise ManagedConfigValidationError("Invalid direct tunnel")
+                if protocol == "ssh":
+                    if set(metadata) != {
+                        "host",
+                        "port",
+                        "protocol",
+                        "host_key_sha256",
+                    } or not _valid_host_key(metadata.get("host_key_sha256")):
+                        raise ManagedConfigValidationError(
+                            "SSH tunnel requires a SHA256 host-key fingerprint"
+                        )
+                    metadata["host_key_sha256"] = _normalize_host_key(
+                        metadata["host_key_sha256"]
+                    )
+                elif set(metadata) != {"host", "port", "protocol"}:
+                    raise ManagedConfigValidationError("Tunnel metadata is not strict")
+            elif set(metadata) == {"profile_id"}:
+                _validate_profile_id(metadata["profile_id"])
+            else:
+                raise ManagedConfigValidationError("Tunnel metadata is not strict")
+        elif resource_type == "deploy":
+            metadata = _strict_keys(metadata, {"profile_id"})
+            _validate_profile_id(metadata["profile_id"])
+        else:
+            raise ManagedConfigValidationError("Unsupported centrally managed resource type")
+    return config
+
+
+def _validate_profile_id(profile_id: object) -> None:
+    if (
+        not isinstance(profile_id, str)
+        or not profile_id.strip()
+        or len(profile_id) > 128
+    ):
+        raise ManagedConfigValidationError("Invalid profile ID")
+
+
+def _valid_host_key(value: object) -> bool:
+    if not isinstance(value, str) or not value.startswith("SHA256:"):
+        return False
+    try:
+        raw = base64.urlsafe_b64decode(value[7:] + "=" * (-len(value[7:]) % 4))
+    except (ValueError, base64.binascii.Error):
+        return False
+    return len(raw) == 32
+
+
+def _normalize_host_key(value: object) -> str:
+    if not isinstance(value, str) or not value.startswith("SHA256:"):
+        raise ValueError("invalid host-key fingerprint")
+    raw = base64.urlsafe_b64decode(value[7:] + "=" * (-len(value[7:]) % 4))
+    if len(raw) != 32:
+        raise ValueError("invalid host-key fingerprint")
+    return "SHA256:" + base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def verify_signed_managed_config(signed: object, config: dict) -> dict:
+    package = _strict_keys(signed, {"envelope", "signature"})
+    envelope = _strict_keys(
+        package["envelope"],
+        {
+            "agent_id",
+            "version",
+            "schema_version",
+            "config",
+            "config_sha256",
+            "issued_at",
+        },
+    )
+    signature = package["signature"]
+    if (
+        not isinstance(signature, str)
+        or not signature.startswith("hmac-sha256:")
+        or len(signature) != 76
+    ):
+        raise ManagedConfigValidationError("Invalid config signature")
+    if envelope["agent_id"] != config.get("agent_id"):
+        raise ManagedConfigValidationError("Config belongs to a different Agent")
+    version = envelope["version"]
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ManagedConfigValidationError("Invalid config version")
+    if envelope["schema_version"] != 1:
+        raise ManagedConfigValidationError("Unsupported config envelope schema")
+    if not isinstance(envelope["issued_at"], str) or not envelope["issued_at"]:
+        raise ManagedConfigValidationError("Invalid config issuance timestamp")
+    managed = validate_managed_config(envelope["config"])
+    if envelope["config_sha256"] != _config_digest(managed):
+        raise ManagedConfigValidationError("Managed config digest mismatch")
+    signing_key = config.get("config_signing_key")
+    if not isinstance(signing_key, str) or not signing_key:
+        raise ManagedConfigValidationError("Agent has no config signing key")
+    expected = hmac.new(
+        _decode_config_key(signing_key), canonical_json(envelope), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(signature, f"hmac-sha256:{expected}"):
+        raise ManagedConfigValidationError("Managed config signature mismatch")
+    return envelope
+
+
+def resolve_managed_resources(config: dict, managed: dict | None = None) -> list[dict]:
+    desired = validate_managed_config(
+        managed if managed is not None else config.get("managed_config", {"schema_version": 1, "resources": []})
+    )
+    local_keys = {str(item.get("resource_key")) for item in config.get("resources", [])}
+    destinations = config.get("managed_tunnel_destinations") or []
+    profiles = config.get("allowed_profiles") or {}
+    if not isinstance(destinations, list) or not isinstance(profiles, dict):
+        raise ManagedConfigValidationError("Local managed policy is invalid")
+    approved_destinations = {
+        (
+            item.get("host"),
+            item.get("port"),
+            item.get("protocol"),
+            _normalize_host_key(item.get("host_key_sha256"))
+            if item.get("protocol") == "ssh"
+            else None,
+        )
+        for item in destinations
+        if (
+            isinstance(item, dict)
+            and set(item)
+            in (
+                {"host", "port", "protocol"},
+                {"host", "port", "protocol", "host_key_sha256"},
+            )
+            and isinstance(item.get("host"), str)
+            and bool(item["host"].strip())
+            and isinstance(item.get("port"), int)
+            and not isinstance(item["port"], bool)
+            and 0 < item["port"] < 65536
+            and item.get("protocol") in {"tcp", "ssh", "telnet"}
+            and (
+                item.get("protocol") != "ssh"
+                or _valid_host_key(item.get("host_key_sha256"))
+            )
+        )
+    }
+    resolved: list[dict] = []
+    for resource in desired["resources"]:
+        key = resource["resource_key"]
+        if key in local_keys:
+            raise ManagedConfigValidationError(
+                f"Managed resource key collides with local resource: {key}"
+            )
+        metadata = resource["metadata"]
+        if metadata.get("protocol") in {"tcp", "ssh", "telnet"}:
+            destination = (
+                metadata.get("host"),
+                metadata.get("port"),
+                metadata.get("protocol"),
+                metadata.get("host_key_sha256")
+                if metadata.get("protocol") == "ssh"
+                else None,
+            )
+            locally_allowed = destination in approved_destinations
+            if not destinations:
+                try:
+                    address = ipaddress.ip_address(str(metadata.get("host")))
+                except ValueError:
+                    address = None
+                locally_allowed = bool(
+                    address
+                    and address.is_private
+                    and not address.is_loopback
+                    and not address.is_link_local
+                    and not address.is_multicast
+                )
+            if not locally_allowed:
+                raise ManagedConfigValidationError(
+                    f"Direct tunnel destination is not locally approved: {key}"
+                )
+            local_metadata = dict(metadata)
+        else:
+            profile_id = metadata["profile_id"]
+            profile = profiles.get(profile_id)
+            if not isinstance(profile, dict):
+                raise ManagedConfigValidationError(f"Profile is not locally approved: {profile_id}")
+            if profile.get("resource_type") != resource["resource_type"]:
+                raise ManagedConfigValidationError(f"Profile type mismatch: {profile_id}")
+            if resource["resource_type"] == "deploy":
+                command = profile.get("command")
+                if (
+                    not isinstance(command, list)
+                    or not command
+                    or not all(isinstance(part, str) and part for part in command)
+                ):
+                    raise ManagedConfigValidationError(
+                        f"Deploy profile has no local command: {profile_id}"
+                    )
+                local_metadata = {
+                    item_key: copy.deepcopy(item_value)
+                    for item_key, item_value in profile.items()
+                    if item_key != "resource_type"
+                }
+            else:
+                port = profile.get("port")
+                host = profile.get("host")
+                if (
+                    not isinstance(host, str)
+                    or not host.strip()
+                    or isinstance(port, bool)
+                    or not isinstance(port, int)
+                    or not 0 < port < 65536
+                ):
+                    raise ManagedConfigValidationError(
+                        f"Tunnel profile has no local destination: {profile_id}"
+                    )
+                protocol = profile.get("protocol", "tcp")
+                if protocol not in {"tcp", "ssh", "telnet"}:
+                    raise ManagedConfigValidationError(
+                        f"Tunnel profile has invalid protocol: {profile_id}"
+                    )
+                if protocol == "ssh" and not _valid_host_key(
+                    profile.get("host_key_sha256")
+                ):
+                    raise ManagedConfigValidationError(
+                        f"SSH profile has no valid host-key fingerprint: {profile_id}"
+                    )
+                local_metadata = {
+                    item_key: copy.deepcopy(item_value)
+                    for item_key, item_value in profile.items()
+                    if item_key != "resource_type"
+                }
+                if protocol == "ssh":
+                    local_metadata["host_key_sha256"] = _normalize_host_key(
+                        profile.get("host_key_sha256")
+                    )
+        resolved.append(
+            {
+                "resource_key": key,
+                "resource_type": resource["resource_type"],
+                "display_name": resource["display_name"],
+                "metadata": local_metadata,
+                "available": True,
+            }
+        )
+    return resolved
+
+
+def summarize_profiles(config: dict) -> list[dict]:
+    profiles = config.get("allowed_profiles") or {}
+    if not isinstance(profiles, dict):
+        return []
+    summary: list[dict] = []
+    for profile_id in sorted(profiles):
+        profile = profiles[profile_id]
+        if not isinstance(profile, dict):
+            continue
+        resource_type = profile.get("resource_type")
+        deploy_command = profile.get("command")
+        usable_deploy = (
+            resource_type == "deploy"
+            and isinstance(deploy_command, list)
+            and bool(deploy_command)
+            and all(isinstance(item, str) and item for item in deploy_command)
+        )
+        usable_tunnel = (
+            resource_type == "tunnel"
+            and isinstance(profile.get("host"), str)
+            and bool(profile["host"].strip())
+            and isinstance(profile.get("port"), int)
+            and not isinstance(profile.get("port"), bool)
+            and 0 < profile["port"] < 65536
+            and (
+                profile.get("protocol", "tcp") != "ssh"
+                or _valid_host_key(profile.get("host_key_sha256"))
+            )
+        )
+        if usable_tunnel or usable_deploy:
+            summary.append({"profile_id": profile_id, "resource_type": resource_type})
+    return summary[:256]
+
+
+def _config_active_version(config_path: Path) -> int:
+    marker = _load_managed_json(_managed_paths(config_path)["active"])
+    version = marker.get("version", 0) if marker else 0
+    return version if isinstance(version, int) and version >= 0 else 0
+
+
+_MANAGED_ROOT_KEYS = {
+    "managed_config",
+    "managed_applied_version",
+    "managed_applied_digest",
+}
+
+
+def _replace_managed_root_state(target: dict, source: dict) -> None:
+    target["_managed_routes_ready"] = False
+    for key in _MANAGED_ROOT_KEYS:
+        if key in source:
+            target[key] = copy.deepcopy(source[key])
+        else:
+            target.pop(key, None)
+
+
+def _managed_generation_ready(config: dict, config_path: Path) -> bool:
+    if not config.get("managed_config"):
+        return True
+    active = _load_managed_json(_managed_paths(config_path)["active"])
+    return bool(
+        active
+        and active.get("version") == config.get("managed_applied_version")
+        and active.get("digest") == config.get("managed_applied_digest")
+    )
 
 
 def ensure_supported_platform() -> None:
@@ -303,17 +814,6 @@ def discover_resources(config: dict) -> list[dict]:
                 }
             )
 
-        for path in sorted(glob("/dev/gpiochip*")):
-            resources.append(
-                {
-                    "resource_key": f"gpio:{Path(path).name}",
-                    "resource_type": "gpio_chip",
-                    "display_name": Path(path).name,
-                    "metadata": {"path": path, "hostname": hostname},
-                    "available": True,
-                }
-            )
-
         resources.extend(discover_usb_devices(hostname))
 
     for item in config.get("resources", []):
@@ -327,11 +827,47 @@ def discover_resources(config: dict) -> list[dict]:
             }
         )
 
+    try:
+        managed_resources = (
+            resolve_managed_resources(config)
+            if config.get("_managed_routes_ready", True)
+            else []
+        )
+        for item in managed_resources:
+            managed = copy.deepcopy(item)
+            if item["metadata"].get("protocol") in {"tcp", "ssh", "telnet"}:
+                keys = ("host", "port", "protocol")
+                if item["metadata"].get("protocol") == "ssh":
+                    keys += ("host_key_sha256",)
+                managed["metadata"] = {key: item["metadata"][key] for key in keys}
+            else:
+                profile_id = next(
+                    (
+                        resource["metadata"]["profile_id"]
+                        for resource in config.get("managed_config", {}).get("resources", [])
+                        if resource.get("resource_key") == item["resource_key"]
+                    ),
+                    "",
+                )
+                managed["metadata"] = {"profile_id": profile_id}
+            resources.append(managed)
+    except ManagedConfigValidationError as exc:
+        log.warning("managed resource discovery skipped: %s", exc)
+
     return resources
 
 
 # Local-only keys that must never be reported to the hub (commands, credentials).
-_PRIVATE_METADATA_KEYS = {"command", "api_key", "api_key_env", "password", "token"}
+_PRIVATE_METADATA_KEYS = {
+    "command",
+    "executable",
+    "env",
+    "api_key",
+    "api_key_env",
+    "password",
+    "secret",
+    "token",
+}
 
 
 def _public_metadata(metadata: dict) -> dict:
@@ -383,6 +919,10 @@ def enroll(config: dict, config_path: Path, request_timeout: int = DEFAULT_REQUE
     )
     config["agent_id"] = result["agent"]["id"]
     config["credential"] = result["credential"]
+    signing_key = result.get("config_signing_key")
+    if signing_key:
+        _decode_config_key(signing_key)
+        config["config_signing_key"] = signing_key
     config.pop("enrollment_token", None)
     save_config(config_path, config)
     log.info("Enrolled Agent %s", config["agent_id"])
@@ -403,6 +943,7 @@ def heartbeat(
             "resources": resources if resources is not None else discover_resources(config),
             "agent_version": AGENT_VERSION,
             "platform": sys.platform,
+            "profiles": summarize_profiles(config),
         },
         {"Authorization": f"Bearer {credential}"},
         timeout=request_timeout,
@@ -451,6 +992,345 @@ def complete_operation(
         },
         {"Authorization": f"Bearer {credential}"},
         timeout=request_timeout,
+    )
+
+
+def _config_url(config: dict, suffix: str) -> str:
+    return (
+        f"{str(config['targethub_url']).rstrip('/')}/api/v1/agents/"
+        f"{config['agent_id']}/config/{suffix}"
+    )
+
+
+def _agent_auth(config: dict) -> dict:
+    return {"Authorization": f"Bearer {config['credential']}"}
+
+
+def issue_config_signing_key(
+    config: dict, config_path: Path, request_timeout: int = DEFAULT_REQUEST_TIMEOUT
+) -> bool:
+    if config.get("config_signing_key"):
+        return False
+    response = api_request(
+        _config_url(config, "signing-key"),
+        {},
+        _agent_auth(config),
+        timeout=request_timeout,
+    )
+    key = response.get("config_signing_key")
+    if not isinstance(key, str) or not key:
+        raise RuntimeError("TargetHub did not return a config signing key")
+    _decode_config_key(key)
+    updated = copy.deepcopy(config)
+    updated["config_signing_key"] = key
+    save_config(config_path, updated)
+    config["config_signing_key"] = key
+    return True
+
+
+def pull_managed_config(
+    config: dict,
+    config_path: Path,
+    request_timeout: int = DEFAULT_REQUEST_TIMEOUT,
+) -> dict | None:
+    return api_request(
+        _config_url(config, "pull"),
+        {"applied_version": _config_active_version(config_path)},
+        _agent_auth(config),
+        timeout=request_timeout,
+    ).get("config")
+
+
+def report_managed_apply(
+    config: dict,
+    version: int,
+    status: str,
+    digest: str,
+    message: str = "",
+    request_timeout: int = DEFAULT_REQUEST_TIMEOUT,
+) -> dict:
+    safe_message = "".join(character if ord(character) >= 32 else " " for character in message)[
+        :512
+    ]
+    return api_request(
+        _config_url(config, "apply"),
+        {
+            "version": version,
+            "status": status,
+            "message": safe_message,
+            "digest": digest,
+        },
+        _agent_auth(config),
+        timeout=request_timeout,
+    )
+
+
+def _managed_checkpoint(stage: str) -> None:
+    # Kept as a narrow fault-injection seam for crash recovery tests.
+    return None
+
+
+def _unlink_secure(path: Path) -> None:
+    if not path.exists() and not path.is_symlink():
+        return
+    _secure_path(path)
+    path.unlink()
+    _fsync_directory(path.parent)
+
+
+def _clear_apply_transaction(paths: dict[str, Path]) -> None:
+    _unlink_secure(paths["journal"])
+    _unlink_secure(paths["backup"])
+    _unlink_secure(paths["candidate"])
+
+
+def _report_best_effort(
+    config: dict,
+    version: int,
+    status: str,
+    digest: str,
+    message: str,
+    request_timeout: int,
+) -> bool:
+    try:
+        report_managed_apply(
+            config, version, status, digest, message, request_timeout=request_timeout
+        )
+        return True
+    except Exception as exc:
+        log.warning(
+            _redact(
+                f"managed config report failed: {exc}",
+                [
+                    str(config.get("credential", "")),
+                    str(config.get("config_signing_key", "")),
+                ],
+            )
+        )
+        return False
+
+
+def apply_signed_managed_config(
+    config: dict,
+    config_path: Path,
+    signed: dict,
+    router: object | None = None,
+    request_timeout: int = DEFAULT_REQUEST_TIMEOUT,
+) -> bool:
+    paths = _managed_paths(config_path)
+    journal: dict | None = None
+    active_written = False
+    old_config = copy.deepcopy(config)
+    try:
+        envelope = verify_signed_managed_config(signed, config)
+        version = envelope["version"]
+        digest = envelope["config_sha256"]
+        current = _config_active_version(config_path)
+        active = _load_managed_json(paths["active"])
+        if version == current and active and active.get("digest") == digest:
+            return _managed_generation_ready(config, config_path)
+        if version <= current:
+            log.warning("ignoring stale managed config version %s", version)
+            return False
+        candidate = copy.deepcopy(config)
+        candidate["managed_config"] = copy.deepcopy(envelope["config"])
+        candidate["managed_applied_version"] = version
+        candidate["managed_applied_digest"] = digest
+        resolve_managed_resources(candidate)
+        _write_secure_json(paths["backup"], old_config)
+        _write_secure_json(paths["candidate"], candidate)
+        _managed_checkpoint("candidate_written")
+        journal = {
+            "state": "pending",
+            "old_version": current,
+            "old_digest": old_config.get("managed_applied_digest"),
+            "new_version": version,
+            "new_digest": digest,
+        }
+        _write_secure_json(paths["journal"], journal)
+        _managed_checkpoint("before_swap")
+        _replace_managed_root_state(config, candidate)
+        save_config(config_path, candidate)
+        if router is not None:
+            router.set_managed_ready(False)  # type: ignore[attr-defined]
+            router.set_config(candidate)  # type: ignore[attr-defined]
+        _managed_checkpoint("after_swap")
+        _write_secure_json(
+            paths["active"], {"version": version, "digest": digest}
+        )
+        active_written = True
+        config["_managed_routes_ready"] = False
+        if router is not None:
+            router.set_managed_ready(False)  # type: ignore[attr-defined]
+        _managed_checkpoint("active_marked")
+        try:
+            report_managed_apply(
+                config,
+                version,
+                "applied",
+                digest,
+                "Managed config applied",
+                request_timeout=request_timeout,
+            )
+        except Exception:
+            log.warning("managed config is active but report acknowledgement is pending")
+            return False
+        _managed_checkpoint("report_acknowledged")
+        config["_managed_routes_ready"] = True
+        if router is not None:
+            router.set_managed_ready(True)  # type: ignore[attr-defined]
+        _clear_apply_transaction(paths)
+        return True
+    except ManagedConfigValidationError as exc:
+        if journal is None:
+            if "envelope" in locals():
+                _report_best_effort(
+                    config,
+                    int(envelope["version"]),
+                    "failed",
+                    str(envelope["config_sha256"]),
+                    str(exc),
+                    request_timeout,
+                )
+        else:
+            save_config(config_path, old_config)
+            _replace_managed_root_state(config, old_config)
+            ready = _managed_generation_ready(config, config_path)
+            config["_managed_routes_ready"] = ready
+            if router is not None:
+                router.set_config(old_config)  # type: ignore[attr-defined]
+                router.set_managed_ready(ready)  # type: ignore[attr-defined]
+            _report_best_effort(
+                config,
+                int(journal["new_version"]),
+                "rolled_back",
+                str(journal["new_digest"]),
+                str(exc),
+                request_timeout,
+            )
+            _clear_apply_transaction(paths)
+        log.warning("managed config rejected: %s", exc)
+        return False
+    except Exception as exc:
+        if active_written:
+            log.warning(
+                _redact(
+                    "managed config remains pending after a durable active marker",
+                    [
+                        str(config.get("credential", "")),
+                        str(config.get("config_signing_key", "")),
+                    ],
+                )
+            )
+            return False
+        if journal is not None:
+            try:
+                save_config(config_path, old_config)
+                _replace_managed_root_state(config, old_config)
+                ready = _managed_generation_ready(config, config_path)
+                config["_managed_routes_ready"] = ready
+                if router is not None:
+                    router.set_config(old_config)  # type: ignore[attr-defined]
+                    router.set_managed_ready(ready)  # type: ignore[attr-defined]
+            finally:
+                _report_best_effort(
+                    config,
+                    int(journal["new_version"]),
+                    "rolled_back",
+                    str(journal["new_digest"]),
+                    f"Managed config apply failed: {exc.__class__.__name__}",
+                    request_timeout,
+                )
+        if journal is not None:
+            _clear_apply_transaction(paths)
+        elif "envelope" in locals():
+            _report_best_effort(
+                config,
+                int(envelope["version"]),
+                "failed",
+                str(envelope["config_sha256"]),
+                f"Managed config apply failed: {exc.__class__.__name__}",
+                request_timeout,
+            )
+        log.warning(
+            _redact(
+                f"managed config apply error: {exc}",
+                [
+                    str(config.get("credential", "")),
+                    str(config.get("config_signing_key", "")),
+                ],
+            )
+        )
+        return False
+
+
+def reconcile_managed_config(
+    config: dict,
+    config_path: Path,
+    request_timeout: int = DEFAULT_REQUEST_TIMEOUT,
+) -> bool:
+    paths = _managed_paths(config_path)
+    journal = _load_managed_json(paths["journal"])
+    if journal is None:
+        return _managed_generation_ready(config, config_path)
+    active = _load_managed_json(paths["active"])
+    committed = bool(
+        active
+        and active.get("version") == journal.get("new_version")
+        and active.get("digest") == journal.get("new_digest")
+    )
+    if committed:
+        if _report_best_effort(
+            config,
+            int(journal["new_version"]),
+            "applied",
+            str(journal["new_digest"]),
+            "Managed config apply recovered",
+            request_timeout,
+        ):
+            _clear_apply_transaction(paths)
+            return True
+        return False
+    backup = _load_managed_json(paths["backup"])
+    if backup is None:
+        return False
+    save_config(config_path, backup)
+    _replace_managed_root_state(config, backup)
+    acknowledged = _report_best_effort(
+        config,
+        int(journal["new_version"]),
+        "rolled_back",
+        str(journal["new_digest"]),
+        "Interrupted managed config apply restored previous generation",
+        request_timeout,
+    )
+    if acknowledged:
+        _clear_apply_transaction(paths)
+    ready = _managed_generation_ready(config, config_path)
+    config["_managed_routes_ready"] = ready
+    return ready
+
+
+def sync_managed_config(
+    config: dict,
+    config_path: Path,
+    router: object | None = None,
+    request_timeout: int = DEFAULT_REQUEST_TIMEOUT,
+) -> bool:
+    if _load_managed_json(_managed_paths(config_path)["journal"]) is not None:
+        ready = reconcile_managed_config(config, config_path, request_timeout)
+        config["_managed_routes_ready"] = ready
+        if router is not None:
+            router.set_config(config)  # type: ignore[attr-defined]
+            router.set_managed_ready(ready)  # type: ignore[attr-defined]
+        if _load_managed_json(_managed_paths(config_path)["journal"]) is not None:
+            return False
+    issue_config_signing_key(config, config_path, request_timeout)
+    signed = pull_managed_config(config, config_path, request_timeout)
+    if signed is None:
+        return False
+    return apply_signed_managed_config(
+        config, config_path, signed, router, request_timeout
     )
 
 
@@ -1129,6 +2009,586 @@ class TcpRuntime:
             return {"success": True, "message": "Tunnel opened", "data": {"endpoint": label}}
 
 
+# --------------------------------------------------------------------------- terminals
+
+
+def _terminal_auth_body(config: dict, payload: dict) -> dict:
+    if _AESGCM is None or _HKDF is None or _crypto_hashes is None:
+        raise _TerminalSupportMissing()
+    params = payload.get("params") or {}
+    envelope = params.get("auth")
+    if not isinstance(envelope, dict) or set(envelope) != {
+        "v",
+        "nonce_b64",
+        "ciphertext_b64",
+    } or envelope.get("v") != "1":
+        raise ValueError("SSH authentication envelope is invalid")
+    try:
+        nonce = base64.b64decode(str(envelope["nonce_b64"]), validate=True)
+        ciphertext = base64.b64decode(str(envelope["ciphertext_b64"]), validate=True)
+    except ValueError as exc:
+        raise ValueError("SSH authentication envelope is invalid") from exc
+    signing_key = _decode_config_key(str(config.get("config_signing_key", "")))
+    key = _HKDF(
+        algorithm=_crypto_hashes.SHA256(),
+        length=32,
+        salt=b"targethub-terminal-auth:v1",
+        info=b"terminal-auth-key",
+    ).derive(signing_key)
+    protocol = str((payload.get("params") or {}).get("protocol", ""))
+    aad = b"\0".join(
+        (
+            b"targethub-terminal-auth",
+            b"1",
+            str(config.get("agent_id", "")).encode(),
+            str(payload.get("session_id", "")).encode(),
+            str(payload.get("resource_id", "")).encode(),
+            protocol.encode(),
+        )
+    )
+    plaintext = _AESGCM(key).decrypt(nonce, ciphertext, aad)
+    auth = json.loads(plaintext.decode("utf-8"))
+    if not isinstance(auth, dict):
+        raise ValueError("SSH authentication envelope is invalid")
+    return auth
+
+
+class TerminalChannel(SerialChannel):
+    def __init__(
+        self,
+        resource_id: str,
+        session_id: str,
+        label: str,
+        port,
+        generation: int,
+    ) -> None:
+        self.generation = generation
+        super().__init__(resource_id, session_id, label, port=port)
+        self.eof = False
+
+    def _append_terminal(self, data: bytes) -> None:
+        with self._cond:
+            self._buffer.extend(data)
+            overflow = len(self._buffer) - TERMINAL_BUFFER_BYTES
+            if overflow > 0:
+                del self._buffer[:overflow]
+                self.dropped += overflow
+            self._cond.notify_all()
+
+    def close(self) -> None:
+        super().close()
+
+
+class SSHChannel(TerminalChannel):
+    def __init__(
+        self,
+        resource_id: str,
+        session_id: str,
+        label: str,
+        transport,
+        channel,
+        generation: int,
+    ):
+        self.transport = transport
+        self.channel = channel
+        super().__init__(resource_id, session_id, label, transport, generation)
+
+    def _read_loop(self) -> None:
+        while not self._closed.is_set():
+            try:
+                if self.channel.recv_ready():
+                    self._append_terminal(self.channel.recv(4096))
+                    continue
+                if self.channel.exit_status_ready():
+                    self.eof = True
+                    return
+                time.sleep(0.05)
+            except OSError:
+                self.eof = True
+                return
+
+    def write(self, data: bytes) -> int:
+        if self.eof:
+            raise ConnectionError("SSH session closed")
+        self.last_activity = time.monotonic()
+        self.channel.sendall(data)
+        return len(data)
+
+    def resize(self, cols: int, rows: int) -> None:
+        self.channel.resize_pty(width=cols, height=rows)
+        self.last_activity = time.monotonic()
+
+    def close(self) -> None:
+        self._closed.set()
+        with self._cond:
+            self._cond.notify_all()
+        self.channel.close()
+        self.transport.close()
+        if self._reader is not None:
+            self._reader.join(timeout=2)
+
+
+class TelnetChannel(TerminalChannel):
+    IAC = 255
+    DONT = 254
+    DO = 253
+    WONT = 252
+    WILL = 251
+    SB = 250
+    SE = 240
+    TERMINAL_TYPE = 24
+    NAWS = 31
+
+    def __init__(
+        self,
+        resource_id: str,
+        session_id: str,
+        label: str,
+        sock: socket.socket,
+        generation: int,
+    ):
+        self._write_lock = threading.Lock()
+        self._iac_buffer = bytearray()
+        self._negotiated_options: set[int] = set()
+        super().__init__(resource_id, session_id, label, sock, generation)
+
+    def _read_loop(self) -> None:
+        while not self._closed.is_set():
+            try:
+                data = self.port.recv(4096)
+                if not data:
+                    self.eof = True
+                    return
+                output, replies = self._parse(data)
+                if output:
+                    self._append_terminal(output)
+                if replies:
+                    with self._write_lock:
+                        self.port.sendall(bytes(replies))
+            except TimeoutError:
+                continue
+            except (OSError, ValueError):
+                self.eof = True
+                return
+
+    def _parse(self, data: bytes) -> tuple[bytes, bytearray]:
+        self._iac_buffer.extend(data)
+        if len(self._iac_buffer) > MAX_TELNET_IAC_BUFFER_BYTES:
+            raise ValueError("Telnet negotiation exceeded the bounded buffer")
+        output = bytearray()
+        replies = bytearray()
+        offset = 0
+        while offset < len(self._iac_buffer):
+            if self._iac_buffer[offset] != self.IAC:
+                next_iac = self._iac_buffer.find(self.IAC, offset)
+                end = len(self._iac_buffer) if next_iac < 0 else next_iac
+                output.extend(self._iac_buffer[offset:end])
+                offset = end
+                continue
+            if offset + 1 >= len(self._iac_buffer):
+                break
+            command = self._iac_buffer[offset + 1]
+            if command == self.IAC:
+                output.append(self.IAC)
+                offset += 2
+                continue
+            if command in {self.WILL, self.WONT, self.DO, self.DONT}:
+                if offset + 2 >= len(self._iac_buffer):
+                    break
+                option = self._iac_buffer[offset + 2]
+                if command == self.DO:
+                    accept = option in {self.TERMINAL_TYPE, self.NAWS}
+                    replies.extend(bytes((self.IAC, self.WILL if accept else self.WONT, option)))
+                    if accept:
+                        self._negotiated_options.add(option)
+                elif command == self.WILL:
+                    accept = option in {1, 3}
+                    replies.extend(bytes((self.IAC, self.DO if accept else self.DONT, option)))
+                    if accept:
+                        self._negotiated_options.add(option)
+                elif command == self.DONT or command == self.WONT:
+                    self._negotiated_options.discard(option)
+                offset += 3
+                continue
+            if command == self.SB:
+                end = self._iac_buffer.find(bytes((self.IAC, self.SE)), offset + 2)
+                if end < 0:
+                    break
+                suboption = bytes(self._iac_buffer[offset + 2:end])
+                if suboption == bytes((self.TERMINAL_TYPE, 1)):
+                    replies.extend(
+                        bytes((self.IAC, self.SB, self.TERMINAL_TYPE, 0))
+                        + b"xterm-256color"
+                        + bytes((self.IAC, self.SE))
+                    )
+                offset = end + 2
+                continue
+            offset += 2
+        del self._iac_buffer[:offset]
+        return bytes(output), replies
+
+    def write(self, data: bytes) -> int:
+        if self.eof:
+            raise ConnectionError("Telnet session closed")
+        escaped = data.replace(bytes((self.IAC,)), bytes((self.IAC, self.IAC)))
+        self.last_activity = time.monotonic()
+        with self._write_lock:
+            self.port.sendall(escaped)
+        return len(data)
+
+    def resize(self, cols: int, rows: int) -> None:
+        if self.NAWS in self._negotiated_options:
+            with self._write_lock:
+                self.port.sendall(
+                    bytes((self.IAC, self.SB, self.NAWS))
+                    + cols.to_bytes(2, "big")
+                    + rows.to_bytes(2, "big")
+                    + bytes((self.IAC, self.SE))
+                )
+        self.last_activity = time.monotonic()
+
+
+class TerminalRuntime:
+    def __init__(self, idle_timeout: float = DEFAULT_SERIAL_IDLE_TIMEOUT) -> None:
+        self._channels: dict[str, TerminalChannel] = {}
+        self._locks: dict[str, threading.Lock] = {}
+        self._grace_timers: dict[
+            str, tuple[object, threading.Timer, TerminalChannel]
+        ] = {}
+        self._guard = threading.Lock()
+        self.idle_timeout = idle_timeout
+
+    def _lock(self, resource_id: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(resource_id, threading.Lock())
+
+    def close_all(self) -> None:
+        with self._guard:
+            channels = list(self._channels.values())
+            self._channels.clear()
+            timers = [timer for _, timer, _ in self._grace_timers.values()]
+            self._grace_timers.clear()
+        for timer in timers:
+            timer.cancel()
+        for channel in channels:
+            channel.close()
+
+    def reap_idle(self) -> int:
+        cutoff = time.monotonic() - self.idle_timeout
+        with self._guard:
+            stale = [
+                (resource_id, channel)
+                for resource_id, channel in self._channels.items()
+                if channel.last_activity < cutoff
+            ]
+        count = 0
+        for resource_id, _expected in stale:
+            with self._lock(resource_id):
+                with self._guard:
+                    channel = self._channels.get(resource_id)
+                    if channel is None or channel.last_activity >= cutoff:
+                        continue
+                    self._channels.pop(resource_id)
+                channel.close()
+                count += 1
+        return count
+
+    @staticmethod
+    def _destination(metadata: dict) -> tuple[str, int] | None:
+        return TcpRuntime._destination(metadata)
+
+    def execute(self, config: dict, payload: dict, metadata: dict) -> dict:
+        operation = str(payload.get("operation", "")).strip().lower()
+        params = payload.get("params") or {}
+        session_id = str(payload.get("session_id", ""))
+        resource_id = str(payload.get("resource_id", ""))
+        destination = self._destination(metadata)
+        if destination is None:
+            return {"success": False, "message": "Terminal resource has no valid destination"}
+        protocol = str(params.get("protocol") or metadata.get("protocol") or "")
+        if protocol not in {"ssh", "telnet"} or metadata.get("protocol") != protocol:
+            return {"success": False, "message": "Terminal protocol does not match resource policy"}
+        label = f"{destination[0]}:{destination[1]}"
+        if operation == "open":
+            return self._open(
+                config, payload, metadata, session_id, resource_id, label, destination, protocol, params
+            )
+        if operation == "close":
+            grace_seconds = params.get("grace_seconds")
+            cleanup = bool(params.get("cleanup"))
+            generation = int(params.get("generation") or 0)
+            if grace_seconds is not None:
+                grace = max(1.0, min(float(grace_seconds), 60.0))
+                with self._lock(resource_id):
+                    with self._guard:
+                        channel = self._channels.get(resource_id)
+                    if channel is None or channel.session_id != session_id:
+                        return {"success": True, "message": "Terminal already closed"}
+                    if not cleanup and channel.generation != generation:
+                        return {"success": True, "message": "Stale terminal close ignored"}
+                    self.cancel_grace_close(resource_id)
+                    token = object()
+                    timer = threading.Timer(
+                        grace,
+                        self._grace_close,
+                        args=(resource_id, session_id, token),
+                    )
+                    timer.daemon = True
+                    with self._guard:
+                        self._grace_timers[resource_id] = (token, timer, channel)
+                    timer.start()
+                    return {"success": True, "message": "Terminal close scheduled"}
+            with self._lock(resource_id):
+                with self._guard:
+                    channel = self._channels.get(resource_id)
+                    if channel is None or channel.session_id != session_id:
+                        return {"success": True, "message": "Terminal already closed"}
+                    if not cleanup and channel.generation != generation:
+                        return {"success": True, "message": "Stale terminal close ignored"}
+                    self._channels.pop(resource_id)
+                channel.close()
+            return {"success": True, "message": "Terminal closed"}
+        with self._lock(resource_id):
+            with self._guard:
+                channel = self._channels.get(resource_id)
+            if channel is None or channel.session_id != session_id:
+                return {"success": False, "message": "Terminal session is not open"}
+            generation = int(params.get("generation") or 0)
+            if generation != channel.generation:
+                return {"success": False, "message": "Stale terminal generation"}
+            self.cancel_grace_close(resource_id)
+            if operation == "write":
+                try:
+                    data = base64.b64decode(str(params.get("data_b64", "")), validate=True)
+                    if len(data) > MAX_TUNNEL_WRITE_BYTES:
+                        raise ValueError("payload too large")
+                    written = channel.write(data)
+                except (OSError, ValueError):
+                    return {"success": False, "message": "Terminal write failed"}
+                return {
+                    "success": True,
+                    "message": "Terminal data written",
+                    "data": {"bytes_written": written},
+                }
+            if operation == "read":
+                wait = max(
+                    0.0,
+                    min(
+                        int(params.get("wait_ms") or 0) / 1000.0,
+                        MAX_SERIAL_READ_WAIT_SECONDS,
+                    ),
+                )
+                size = max(1, min(int(params.get("size", 4096)), MAX_SERIAL_READ_SIZE))
+                data, dropped = channel.read(size, wait)
+                return {
+                    "success": True,
+                    "message": "Terminal data read",
+                    "data": {
+                        "data_b64": base64.b64encode(data).decode(),
+                        "bytes_read": len(data),
+                        "dropped_bytes": dropped,
+                        "eof": channel.eof and not data,
+                    },
+                }
+            if operation == "resize":
+                cols = int(params.get("cols") or 0)
+                rows = int(params.get("rows") or 0)
+                if not 1 <= cols <= 500 or not 1 <= rows <= 200:
+                    return {
+                        "success": False,
+                        "message": "Terminal dimensions are out of range",
+                    }
+                channel.resize(cols, rows)
+                return {"success": True, "message": "Terminal resized"}
+            return {"success": False, "message": f"Unsupported terminal operation '{operation}'"}
+
+    def _open(
+        self, config, payload, metadata, session_id, resource_id, label, destination, protocol, params
+    ):
+        with self._lock(resource_id):
+            with self._guard:
+                existing = self._channels.get(resource_id)
+            if existing is not None and existing.session_id == session_id and not existing.eof:
+                generation = int(params["generation"])
+                if generation < existing.generation:
+                    return {
+                        "success": False,
+                        "message": "Stale terminal generation cannot resume",
+                    }
+                self.cancel_grace_close(resource_id)
+                existing.generation = generation
+                existing.resize(int(params["cols"]), int(params["rows"]))
+                return {
+                    "success": True,
+                    "message": "Terminal resumed",
+                    "data": {"resumed": True, "host_key_sha256": metadata.get("host_key_sha256")},
+                }
+            if bool(params.get("resume")):
+                return {"success": False, "message": "Terminal session is no longer resumable"}
+            self.cancel_grace_close(resource_id)
+            if existing is not None:
+                with self._guard:
+                    self._channels.pop(resource_id, None)
+                existing.close()
+            try:
+                channel = (
+                    self._open_ssh(config, payload, metadata, session_id, resource_id, label, destination, params)
+                    if protocol == "ssh"
+                    else self._open_telnet(
+                        session_id,
+                        resource_id,
+                        label,
+                        destination,
+                        int(params["generation"]),
+                    )
+                )
+                channel.resize(int(params["cols"]), int(params["rows"]))
+            except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, _TerminalSupportMissing):
+                    message = "Agent terminal support not installed; upgrade Agent"
+                elif isinstance(exc, _HostKeyMismatch):
+                    message = "SSH host key mismatch"
+                elif isinstance(exc, _SSH_AUTH_ERRORS):
+                    message = "SSH authentication failed"
+                else:
+                    message = "Terminal connection failed"
+                return {"success": False, "message": message}
+            with self._guard:
+                self._channels[resource_id] = channel
+            return {
+                "success": True,
+                "message": "Terminal opened",
+                "data": {"resumed": False, "host_key_sha256": metadata.get("host_key_sha256")},
+            }
+
+    def cancel_grace_close(self, resource_id: str) -> None:
+        with self._guard:
+            scheduled = self._grace_timers.pop(resource_id, None)
+        if scheduled is not None:
+            _, timer, _ = scheduled
+            timer.cancel()
+
+    def _grace_close(self, resource_id: str, session_id: str, token: object) -> None:
+        with self._lock(resource_id):
+            with self._guard:
+                scheduled = self._grace_timers.get(resource_id)
+                if scheduled is None or scheduled[0] is not token:
+                    return
+                expected = scheduled[2]
+                self._grace_timers.pop(resource_id)
+                channel = self._channels.get(resource_id)
+                if (
+                    channel is None
+                    or channel is not expected
+                    or channel.session_id != session_id
+                ):
+                    return
+                self._channels.pop(resource_id)
+            channel.close()
+
+    @staticmethod
+    def _open_telnet(
+        session_id, resource_id, label, destination, generation
+    ) -> TelnetChannel:
+        sock = socket.create_connection(destination, timeout=TERMINAL_CONNECT_TIMEOUT)
+        sock.settimeout(0.5)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return TelnetChannel(resource_id, session_id, label, sock, generation)
+
+    @staticmethod
+    def _open_ssh(config, payload, metadata, session_id, resource_id, label, destination, params):
+        expected = metadata.get("host_key_sha256")
+        if not _valid_host_key(expected):
+            raise _HostKeyMismatch()
+        expected = _normalize_host_key(expected)
+        if _paramiko is None:
+            raise _TerminalSupportMissing()
+        sock = socket.create_connection(destination, timeout=TERMINAL_CONNECT_TIMEOUT)
+        transport = _paramiko.Transport(sock)
+        auth = {}
+        try:
+            transport.start_client(timeout=TERMINAL_CONNECT_TIMEOUT)
+            server_key = transport.get_remote_server_key()
+            actual = "SHA256:" + base64.urlsafe_b64encode(
+                hashlib.sha256(server_key.asbytes()).digest()
+            ).rstrip(b"=").decode()
+            if not hmac.compare_digest(actual, expected):
+                raise _HostKeyMismatch()
+            auth = _terminal_auth_body(config, payload)
+            (payload.get("params") or {}).pop("auth", None)
+            username = str(auth["username"])
+            if auth.get("method") == "password":
+                password = str(auth.pop("password"))
+                auth.clear()
+                transport.auth_password(username, password)
+                password = ""
+            elif auth.get("method") == "private_key":
+                private_key = str(auth.pop("private_key"))
+                passphrase = str(auth.pop("passphrase", ""))
+                auth.clear()
+                key = TerminalRuntime._parse_private_key(
+                    private_key, passphrase or None
+                )
+                private_key = ""
+                passphrase = ""
+                transport.auth_publickey(username, key)
+            else:
+                raise ValueError("invalid auth")
+            channel = transport.open_session(timeout=TERMINAL_CONNECT_TIMEOUT)
+            channel.get_pty(
+                term="xterm-256color", width=int(params["cols"]), height=int(params["rows"])
+            )
+            channel.invoke_shell()
+            channel.setblocking(False)
+            return SSHChannel(
+                resource_id,
+                session_id,
+                label,
+                transport,
+                channel,
+                int(params["generation"]),
+            )
+        except BaseException:
+            transport.close()
+            raise
+        finally:
+            auth.clear()
+
+    @staticmethod
+    def _parse_private_key(value: str, passphrase: str | None):
+        source = io.StringIO(value)
+        errors = []
+        for key_type in (
+            getattr(_paramiko, "RSAKey", None),
+            getattr(_paramiko, "ECDSAKey", None),
+            getattr(_paramiko, "Ed25519Key", None),
+            getattr(_paramiko, "DSSKey", None),
+        ):
+            if key_type is None:
+                continue
+            try:
+                source.seek(0)
+                return key_type.from_private_key(source, password=passphrase)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+        raise ValueError("invalid private key")
+
+
+class _HostKeyMismatch(Exception):
+    pass
+
+
+class _TerminalSupportMissing(Exception):
+    pass
+
+
+_SSH_AUTH_ERRORS = (
+    ValueError,
+    KeyError,
+    _paramiko.AuthenticationException if _paramiko is not None else ValueError,
+)
+
+
 # --------------------------------------------------------------------------- power
 
 
@@ -1660,8 +3120,10 @@ class DeployRuntime:
 class OperationRouter:
     """Dispatch hub operations to the runtime for their resource type."""
 
-    def __init__(self, config: dict) -> None:
+    def __init__(self, config: dict, managed_ready: bool = True) -> None:
         self.config = config
+        self._config_guard = threading.Lock()
+        self._managed_ready = managed_ready
         self._known_serial_paths: set[str] = set()
         self.serial = SerialRuntime(
             allowed_paths=self.allowed_serial_paths,
@@ -1670,7 +3132,9 @@ class OperationRouter:
         self.tunnel = TcpRuntime(
             idle_timeout=float(config.get("serial_idle_timeout", DEFAULT_SERIAL_IDLE_TIMEOUT))
         )
-        self.power = PowerRuntime()
+        self.terminal = TerminalRuntime(
+            idle_timeout=float(config.get("terminal_idle_timeout", DEFAULT_TERMINAL_IDLE_TIMEOUT))
+        )
         self.deploy = DeployRuntime()
         self._resource_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
@@ -1692,11 +3156,28 @@ class OperationRouter:
         return self._known_serial_paths | configured
 
     def _local_metadata(self, resource_key: str) -> dict | None:
-        # Power/deploy settings come from the local config only; the hub's copy is not trusted.
-        for item in self.config.get("resources", []):
+        with self._config_guard:
+            config = copy.deepcopy(self.config)
+            managed_ready = self._managed_ready
+        for item in config.get("resources", []):
             if item.get("resource_key") == resource_key:
                 return item.get("metadata") or {}
+        if managed_ready:
+            try:
+                for item in resolve_managed_resources(config):
+                    if item.get("resource_key") == resource_key:
+                        return item.get("metadata") or {}
+            except ManagedConfigValidationError:
+                return None
         return None
+
+    def set_config(self, config: dict) -> None:
+        with self._config_guard:
+            self.config = copy.deepcopy(config)
+
+    def set_managed_ready(self, ready: bool) -> None:
+        with self._config_guard:
+            self._managed_ready = ready
 
     def _lock_for(self, resource_key: str) -> threading.Lock:
         with self._locks_guard:
@@ -1712,16 +3193,26 @@ class OperationRouter:
             metadata = self._local_metadata(str(payload.get("resource_key", "")))
             if metadata is None:
                 return {"success": False, "message": "Resource is not configured on this Agent"}
+            transport = params.get("transport")
+            if transport == "terminal":
+                return self.terminal.execute(self.config, payload, metadata)
+            if transport == "raw" or ("transport" not in params):
+                return self.tunnel.execute(payload, metadata)
+            if transport in {None, ""}:
+                return {
+                    "success": False,
+                    "message": "Tunnel transport marker is invalid",
+                }
+            if transport != "raw":
+                return {"success": False, "message": f"Unsupported tunnel transport '{transport}'"}
             return self.tunnel.execute(payload, metadata)
-        if resource_type in {"power", "reset", "deploy"}:
+        if resource_type == "deploy":
             resource_key = str(payload.get("resource_key", ""))
             metadata = self._local_metadata(resource_key)
             if metadata is None:
                 return {"success": False, "message": "Resource is not configured on this Agent"}
             with self._lock_for(resource_key):
-                if resource_type == "deploy":
-                    return self.deploy.execute(operation, params, metadata)
-                return self.power.execute(operation, metadata)
+                return self.deploy.execute(operation, params, metadata)
         return {"success": False, "message": f"Unsupported resource type '{resource_type}'"}
 
 
@@ -1740,7 +3231,15 @@ def run_operation(config: dict, router: OperationRouter, operation: dict, reques
             request_timeout=request_timeout,
         )
     except Exception as exc:  # the hub times the operation out if completion is never reported
-        log.warning(_redact(f"operation {operation.get('id')} failed: {exc}", [str(config.get("credential", ""))]))
+        log.warning(
+            _redact(
+                f"operation {operation.get('id')} failed: {exc}",
+                [
+                    str(config.get("credential", "")),
+                    str(config.get("config_signing_key", "")),
+                ],
+            )
+        )
 
 
 def _jittered(delay: int) -> float:
@@ -1754,16 +3253,25 @@ def _handle_stop(_signum: int, _frame: object) -> None:
 class AgentLoop:
     """Heartbeat thread + operation poller feeding a bounded worker pool."""
 
-    def __init__(self, config: dict, router: OperationRouter) -> None:
+    def __init__(
+        self,
+        config: dict,
+        router: OperationRouter,
+        config_path: Path | None = None,
+    ) -> None:
         self.config = config
         self.router = router
+        self.config_path = config_path or Path(DEFAULT_CONFIG_PATH)
         self.interval = max(5, int(config.get("heartbeat_interval", DEFAULT_INTERVAL)))
         self.request_timeout = max(5, int(config.get("request_timeout", DEFAULT_REQUEST_TIMEOUT)))
         self.poll_wait = max(1, min(int(config.get("operation_poll_wait_seconds", DEFAULT_OPERATION_POLL_WAIT_SECONDS)), 25))
         self.max_workers = max(1, min(int(config.get("max_concurrent_operations", DEFAULT_MAX_CONCURRENT_OPERATIONS)), 32))
         self._inflight = threading.Semaphore(self.max_workers)
         self._pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="op")
-        self._secrets = [str(config.get("credential", ""))]
+        self._secrets = [
+            str(config.get("credential", "")),
+            str(config.get("config_signing_key", "")),
+        ]
 
     def _warn(self, message: str) -> None:
         log.warning(_redact(message, self._secrets))
@@ -1775,8 +3283,6 @@ class AgentLoop:
                 resources = discover_resources(self.config)
                 self.router.remember_resources(resources)
                 heartbeat(self.config, request_timeout=self.request_timeout, resources=resources)
-                self.router.serial.reap_idle()
-                self.router.tunnel.reap_idle()
                 delay = 0
                 sd_notify("WATCHDOG=1")
                 _stop.wait(self.interval)
@@ -1784,6 +3290,15 @@ class AgentLoop:
                 delay = _next_retry_delay(delay)
                 self._warn(f"heartbeat error: {exc}; retrying in {delay}s")
                 _stop.wait(_jittered(delay))
+
+    def maintenance_loop(self) -> None:
+        while not _stop.is_set():
+            for name in ("serial", "tunnel", "terminal"):
+                try:
+                    getattr(self.router, name).reap_idle()
+                except Exception as exc:  # noqa: BLE001 - keep the remaining runtimes safe
+                    self._warn(f"{name} idle cleanup error: {exc}")
+            _stop.wait(1)
 
     def _run(self, operation: dict) -> None:
         try:
@@ -1815,10 +3330,44 @@ class AgentLoop:
                 continue
             self._pool.submit(self._run, operation)
 
+    def sync_config_once(self) -> None:
+        sync_managed_config(
+            self.config,
+            self.config_path,
+            self.router,
+            request_timeout=self.request_timeout,
+        )
+        self._secrets = [
+            str(self.config.get("credential", "")),
+            str(self.config.get("config_signing_key", "")),
+        ]
+
+    def config_sync_loop(self) -> None:
+        delay = 0
+        while not _stop.is_set():
+            try:
+                self.sync_config_once()
+                delay = 0
+                _stop.wait(self.interval)
+            except Exception as exc:
+                delay = _next_retry_delay(delay)
+                self._warn(f"config sync error: {exc}; retrying in {delay}s")
+                _stop.wait(_jittered(delay))
+
     def run(self) -> None:
+        try:
+            self.sync_config_once()
+        except Exception as exc:
+            self._warn(f"initial config sync error: {exc}")
         threads = [
             threading.Thread(target=self.heartbeat_loop, name="heartbeat", daemon=True),
             threading.Thread(target=self.poll_loop, name="poller", daemon=True),
+            threading.Thread(target=self.config_sync_loop, name="config-sync", daemon=True),
+            threading.Thread(
+                target=self.maintenance_loop,
+                name="terminal-maintenance",
+                daemon=True,
+            ),
         ]
         for thread in threads:
             thread.start()
@@ -1835,6 +3384,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="TargetHub Agent")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH)
     parser.add_argument("--insecure", action="store_true", help="allow a plain http:// TargetHub URL")
+    parser.add_argument(
+        "--enroll-only",
+        action="store_true",
+        help="exchange the enrollment token for a credential, save it, and exit",
+    )
     parser.add_argument("--version", action="version", version=f"targethub-agent {AGENT_VERSION}")
     args = parser.parse_args()
     # journald / the Windows task log capture stderr and add timestamps.
@@ -1871,6 +3425,9 @@ def main() -> int:
         return 0
     if not config.get("agent_id") or not config.get("credential"):
         raise RuntimeError("Agent is not enrolled. Provide an enrollment token in the configuration.")
+    if args.enroll_only:
+        log.info("Agent enrollment verified and saved to %s", config_path)
+        return 0
 
     log.info(
         "TargetHub Agent %s running as %s on %s (serial backend: %s)",
@@ -1879,14 +3436,28 @@ def main() -> int:
         sys.platform,
         "pyserial" if _pyserial is not None else "termios",
     )
-    router = OperationRouter(config)
     try:
-        AgentLoop(config, router).run()
+        managed_ready = reconcile_managed_config(config, config_path, request_timeout)
+    except Exception as exc:
+        log.warning(
+            _redact(
+                f"managed config recovery error: {exc}; managed routes disabled",
+                [
+                    str(config.get("credential", "")),
+                    str(config.get("config_signing_key", "")),
+                ],
+            )
+        )
+        managed_ready = False
+    config["_managed_routes_ready"] = managed_ready
+    router = OperationRouter(config, managed_ready=managed_ready)
+    try:
+        AgentLoop(config, router, config_path).run()
     finally:
         sd_notify("STOPPING=1")
         router.serial.close_all()
         router.tunnel.close_all()
-        router.power.close_all()
+        router.terminal.close_all()
     log.info("TargetHub Agent stopped")
     return 0
 

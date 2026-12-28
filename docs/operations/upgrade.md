@@ -16,7 +16,7 @@
 
    Database migrations run automatically when the server starts (`alembic upgrade head`).
 5. Check **Admin → Overview**, sign in as a normal user, open a console on one board.
-6. Upgrade agents (see below).
+6. Verify the current migration head and only then upgrade Agents (see below).
 
 ## Rollback
 
@@ -49,6 +49,38 @@ Agents keep working across a server upgrade, but use the agent shipped with the 
 
 **Admin → Agents** shows each agent's version.
 
+The browser SSH/Telnet release adds migration `20261228_01` on top of the centralized Agent
+configuration migrations. Upgrade and migrate the Hub first, then replace/reinstall the Agent runtime
+on each rig that will provide browser terminals. Existing serial, DD and raw-tunnel workflows can keep
+running on an older Agent, but browser SSH/Telnet must use the matching latest runtime.
+
+After upgrade, verify:
+
+```bash
+sudo systemctl restart targethub-agent@<instance>
+sudo systemctl status targethub-agent@<instance>
+sudo journalctl -u targethub-agent@<instance> -n 100
+```
+
+Fresh Agents receive a per-Agent config signing key at enrollment; upgraded Agents fetch it once with
+their existing credential and keep all legacy local resources and credentials. Both issuance paths are
+durably audited. Rotating `SECRET_KEY` changes every derived key: re-provision signing keys securely
+before expecting newly signed config; old signatures then fail closed.
+
+The Hub assigns a monotonically increasing terminal generation to each browser connect/resume. Agents
+reject stale opens, close requests, reads, writes and resize operations, and cleanup routes are
+explicitly marked `terminal` or `raw`.
+
+On restart the Agent reconciles its protected pending/active journal before exposing managed routes. It
+restores an uncommitted candidate or resumes the idempotent apply report for a committed candidate. Do
+not remove journal/backup pairs during this process. On Windows verify that the Agent config directory
+disables inheritance and grants only SYSTEM and Administrators. Verify POSIX state remains mode `0600`.
+
+To roll back central control without removing history, publish an empty managed resource list. If an
+Agent is offline, it retains its last successfully active local/managed state until it can contact the
+Hub; a candidate with an active marker and unacknowledged report remains withheld from managed
+operation routing until the report succeeds.
+
 ## 0.1.0 → 0.2.0 upgrade notes
 
 **Database volume name changed.** 0.1.0 stored PostgreSQL in the Docker volume `targethub_postgres_data`
@@ -72,7 +104,7 @@ Other changes to expect:
   CI should switch from passwords to personal API tokens (`thp_…`).
 - **Simulated providers are off in production.** A capability without a real backend (no agent resource,
   no DD/HTTP driver) is refused instead of silently faking power or serial. Edit such targets in
-  **Admin → Targets** and choose *Agent hardware*, *DD power system* or *HTTP power controller*. For demo
+  **Admin → Targets** and choose *Agent hardware* or *DD power system*. For demo
   servers set `ALLOW_SIMULATED_PROVIDERS=true`.
 - `provider_config.transport = "agent"` is no longer needed. Agent-backed capabilities are detected from
   their agent/resource binding.

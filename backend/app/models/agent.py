@@ -24,11 +24,23 @@ class Agent(Base):
     credential_prefix: Mapped[str | None] = mapped_column(String(16))
     credential_created_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     credential_revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    profile_catalog: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=func.now(), onupdate=func.now())
 
     resources = relationship("AgentResource", back_populates="agent", cascade="all, delete-orphan")
     enrollments = relationship("AgentEnrollment", back_populates="agent")
+    config_versions = relationship(
+        "AgentConfigVersion",
+        back_populates="agent",
+        cascade="all, delete-orphan",
+        order_by="AgentConfigVersion.version",
+    )
+    config_applies = relationship(
+        "AgentConfigApply",
+        back_populates="agent",
+        cascade="all, delete-orphan",
+    )
 
 
 class AgentResource(Base):

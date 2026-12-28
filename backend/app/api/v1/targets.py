@@ -55,20 +55,14 @@ def _active(db: Session):
 def list_targets(
     service: Service,
     db: DB,
-    tag: str | None = Query(default=None, max_length=64),
     lab: str | None = Query(default=None, max_length=100),
     user=Depends(get_current_user),
 ):
     """All targets with live availability (who holds each board and until when)."""
     active = _active(db)
-    targets = service.repository.list(tag=tag.strip().lower() if tag else None, lab=lab)
+    targets = service.repository.list(lab=lab)
     teams = team_service.team_names_by_target(db)
     return [present(target, user, active, teams) for target in targets]
-
-
-@router.get("/tags", response_model=list[str])
-def list_tags(service: Service, _user=Depends(get_current_user)):
-    return sorted({tag for target in service.list_targets() for tag in (target.tags or [])})
 
 
 @router.get("/{target_id}", response_model=TargetResponse | TargetPublicResponse)

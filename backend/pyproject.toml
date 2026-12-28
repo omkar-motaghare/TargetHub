@@ -17,6 +17,7 @@ dependencies = [
     "python-dotenv",
     "loguru",
     "pyserial",
+    "cryptography",
 ]
 
 [dependency-groups]
@@ -27,6 +28,7 @@ dev = [
     "black",
     "ruff",
     "isort",
+    "paramiko",
 ]
 
 [tool.black]

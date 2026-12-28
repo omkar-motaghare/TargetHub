@@ -16,6 +16,11 @@ class AuditRepository:
         self.db.refresh(entry)
         return entry
 
+    def stage(self, entry: AuditLog) -> AuditLog:
+        self.db.add(entry)
+        self.db.flush()
+        return entry
+
     def list(
         self,
         user_id: str | None = None,

@@ -90,16 +90,31 @@ The API is `GET /api/v1/transcripts/search?q=...`. It searches console output of
 colour codes and finds text even when it was split across stored chunks. At most 200 sessions and 100 matches
 are returned per search.
 
-### SSH, Telnet and debugger tunnel
+### Browser SSH and Telnet terminals
+
+Select the active SSH or Telnet capability from the reservation. For SSH, enter a username and either
+a password or PEM/OpenSSH private key plus optional passphrase. Values are cleared immediately and
+never stored. The Agent verifies its configured SHA-256 host-key pin; there is no
+trust-on-first-use override. Telnet login is entered in the target prompt.
+
+The Agent must be the matching latest runtime. In **Admin → Agents**, the administrator first configures
+an SSH/Telnet resource with the private target host/port and, for SSH, its pinned fingerprint, then
+maps that resource to the target capability. You do not enter the target IP in the session.
+
+The xterm console supports resize, clear and disconnect. Short interruptions attempt six resume-only
+reconnects without replaying credentials. After the bounded channel grace expires, re-enter SSH
+credentials. Scrollback is browser-memory only: no terminal transcript, download or search exists.
+FTP, SFTP, SCP, upload and download are not provided.
+
+### Raw SSH, Telnet and debugger tunnel
 
 Some boards offer SSH or Telnet over the network, or a debug probe offers a GDB server. TargetHub
 forwards these through the lab agent, so you reach the board without any network access to it. Open the
 session, then on your computer (one-time setup: `pip install targethub-sdk websockets`, then
 `targethub login`):
 
-This forwarding is available only from a **Tunnel** capability. Capability types named **SSH** or
-**Telnet** in Target administration refer to server-side network providers and do not support
-`targethub tunnel`.
+This forwarding is available only from a **Tunnel** capability and remains unchanged for CLI/GDB use.
+Use the separate browser **SSH** and **Telnet** capabilities for xterm sessions.
 
 ```bash
 targethub tunnel <session-id> --local-port 2222      # leave running
@@ -166,5 +181,4 @@ The VS Code extension has the same workflow from the command palette (*TargetHub
 ## Etiquette that keeps a shared lab working
 
 - Reserve for what you need, write a note, release early.
-- Use tags and *reserve any* instead of always grabbing the same board.
 - Never unplug or rewire a board that is reserved by someone else; ask the admin to put it in maintenance.

@@ -36,9 +36,9 @@ describe('capabilityPayload', () => {
 })
 
 describe('capabilityGuidance', () => {
-  it('distinguishes Agent tunnel forwarding from SSH and Telnet network providers', () => {
-    expect(capabilityGuidance('tunnel')).toContain('Agent TCP forwarding')
-    expect(capabilityGuidance('ssh')).toContain('Use type Tunnel')
-    expect(capabilityGuidance('telnet')).toContain('server-side network provider')
+  it('describes the session-bound Agent tunnel without legacy provider types', () => {
+    expect(capabilityGuidance('tunnel')).toContain('Agent raw TCP forwarding')
+    expect(capabilityGuidance('ssh')).toContain('Agent-local browser SSH')
+    expect(capabilityGuidance('telnet')).toContain('Agent-local browser TELNET')
   })
 })

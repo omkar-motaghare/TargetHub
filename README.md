@@ -9,21 +9,23 @@ TargetHub is an internal embedded-lab orchestration platform for sharing physica
 **Current maturity:** internal production pilot with real serial/SSH hardware qualification
 **License:** Apache-2.0
 
-> TargetHub 0.2.0 is running on the lab server and a persistent Raspberry Pi 5 agent has passed enrollment,
-> real FTDI serial, PostgreSQL transcript, SSH tunnel, SSH-key persistence and two reboot tests. Real DD
-> power, relay polarity and ARM64 J-Link flashing still require the external lab infrastructure.
+> The lab server and persistent Raspberry Pi 5 Agent have passed enrollment, real FTDI serial,
+> PostgreSQL transcript, raw SSH tunnel, SSH-key persistence and reboot qualification. A live DD
+> service has also been inventory-verified and controlled through a read-only field test. Browser
+> SSH/Telnet is implemented and security-reviewed; its real-board qualification requires the Hub
+> migration and matching Agent runtime.
 
 ## What TargetHub provides
 
 | Area | Capability |
 | --- | --- |
-| Reservations | Reserve now/later, extend, release, reserve by tag, calendar, waitlist, policy limits and maintenance state |
-| Targets | Responsive target tiles with status, vendor/model, lab/location, tags, team restriction, capabilities and direct reservation actions |
+| Reservations | Reserve now/later, extend, release, calendar, per-target waitlist, policy limits and maintenance state |
+| Targets | Responsive target tiles with status, vendor/model, lab/location, team restriction, capabilities and direct reservation actions |
 | Sessions | Reservation-bound and capability-bound exclusive access |
 | Serial | Browser WebSocket console, buffering, transcript download and transcript search |
-| Power | DD server, generic HTTP controller, agent GPIO/relay and simulated providers |
-| Firmware | Upload or URL-based artifacts, SHA-256 verification, local or S3-compatible storage, agent-side flashing commands |
-| Network/debug | Session-bound SSH, Telnet and GDB tunnels; optional OpenOCD/J-Link helper startup |
+| Power | DD Endpoint Control API; simulated mode is available only for demonstrations |
+| Deployment | Arbitrary binary/image artifacts, SHA-256 verification, local or S3-compatible storage and project-specific Agent commands |
+| Network/debug | Browser SSH/Telnet xterm sessions plus separate raw SSH, Telnet, HTTP and GDB CLI tunnels; optional OpenOCD/J-Link helper startup |
 | Agents | Linux, Raspberry Pi and Windows agents with outbound-only communication |
 | Administration | Admin/user/viewer roles, invite-only self-registration, teams, audit, health checks, notifications, reports and API tokens |
 | Automation | REST API, Python SDK/CLI, VS Code extension and CI/HIL workflows |
@@ -97,7 +99,9 @@ is no open public signup.
 
 ## Agents and targets
 
-An agent is optional for reservation-only or server-side DD/HTTP power targets. Use an agent when TargetHub must reach serial ports, GPIO relays, flashing tools or network services on a restricted lab segment.
+An agent is optional for reservation-only targets or server-side DD power. Use an agent when TargetHub
+must reach serial ports, project-specific transfer/update commands, debuggers or network services next
+to the target.
 
 1. Open **Admin → Agents**.
 2. Create a one-time enrollment for Linux/Raspberry Pi or Windows.
@@ -123,14 +127,21 @@ The Windows enrollment installer now installs Python 3.12 and `pyserial` automat
 | Qualification | `docs/MANUAL_VERIFICATION_CHECKLIST.md` |
 
 Keep `.env` stable and backed up. `-Force`/`--force` rotates secrets and should be used only intentionally.
+For browser SSH/Telnet releases, apply the Hub migration before replacing the Agent runtime on the
+selected rig. The Agent creates the SSH/Telnet connection inside that rig's network; the Hub never
+dials the private board directly.
 
 ## Current limitations and release blockers
 
-- Real-hardware field qualification is incomplete.
-- DD is mock-contract verified; the authoritative DD API PDF, API key/live endpoint and physical relay are
-  required for field qualification.
-- Raspberry Pi relay/GPIO polarity, unplug/replug, ARM64 J-Link flashing and the current NTP outage remain
-  open hardware gates.
+- Real-hardware field qualification is incomplete for browser SSH/Telnet and several debugger workflows.
+- Live DD inventory and confirmation behavior have been verified, but destructive power-cycle and reset
+  qualification must be completed against an approved board.
+- Serial unplug/replug, ARM64 J-Link flashing/debug, board web/Telnet validation and the current NTP outage
+  remain open hardware gates.
+- Browser FTP, SFTP, SCP and file transfer are deliberately not provided. Raw CLI tunnels remain
+  available for independently managed client tools.
+- Native vendor USB protocols require a future USB/IP path when the device cannot operate as serial, CAN,
+  Modbus or a debugger over a fixed TCP service.
 - Windows server startup currently depends on Docker Desktop and a registered logon-triggered task; pre-logon Windows Server behavior still needs qualification.
 - Published-image installation and signed internal distribution are not yet the default; source builds are currently supported.
 - Automated backup scheduling, rollback orchestration and a `targethub doctor` command are planned production-hardening work.

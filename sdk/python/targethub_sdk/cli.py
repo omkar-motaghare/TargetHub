@@ -40,7 +40,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("whoami", help="show the authenticated user")
 
     targets = sub.add_parser("targets", help="list targets with availability")
-    targets.add_argument("--tag")
     targets.add_argument("--free", action="store_true", help="only targets available now")
 
     teams = sub.add_parser("teams", help="list your teams (all teams with --all, admin only)")
@@ -49,9 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("reservations", help="list your reservations")
     sub.add_parser("calendar", help="everyone's bookings for the next 7 days")
 
-    reserve = sub.add_parser("reserve", help="reserve a target (by name or id) or any target with a tag")
-    reserve.add_argument("target", nargs="?", help="target name or id")
-    reserve.add_argument("--tag", help="reserve any free target carrying this tag")
+    reserve = sub.add_parser("reserve", help="reserve a target by name or id")
+    reserve.add_argument("target", help="target name or id")
     reserve.add_argument("--minutes", type=int, default=30)
     reserve.add_argument("--note")
     reserve.add_argument("--wait", action="store_true", help="if busy, join the waitlist and wait until granted")
@@ -135,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--days", type=int, default=30, help="period ending now (default 30)")
     report.add_argument(
         "--csv",
-        choices=["targets", "tags", "users", "teams", "idle", "waitlist"],
+        choices=["targets", "users", "teams", "idle", "waitlist"],
         help="print this table as CSV instead of the JSON summary",
     )
 
@@ -416,19 +414,15 @@ def _release(client: TargetHubClient, reservation: str) -> dict[str, Any]:
 
 
 def _reserve(client: TargetHubClient, args: argparse.Namespace) -> dict[str, Any]:
-    if bool(args.target) == bool(args.tag):
-        raise TargetHubError(2, "give a target name/id or --tag (not both)")
     try:
-        if args.tag:
-            return client.reserve_any(args.tag, args.minutes, args.note)
         return client.reserve(args.target, args.minutes, args.note)
     except TargetHubError as error:
         if not args.wait or error.status_code != 409 or "policy" in error.detail.lower():
             raise
     sys.stderr.write("busy; waiting in the queue...\n")
-    target_id = client.find_target(args.target)["id"] if args.target else None
+    target_id = client.find_target(args.target)["id"]
     return client.wait_for_reservation(
-        target_id=target_id, tag=args.tag, minutes=args.minutes, timeout=args.timeout, note=args.note
+        target_id=target_id, minutes=args.minutes, timeout=args.timeout, note=args.note
     )
 
 
@@ -437,7 +431,7 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
     if command == "whoami":
         emit(client.me())
     elif command == "targets":
-        rows = client.list_targets(args.tag)
+        rows = client.list_targets()
         if args.free:
             rows = [row for row in rows if (row.get("availability") or {}).get("state") == "available"]
         emit(rows)

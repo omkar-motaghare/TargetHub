@@ -73,7 +73,7 @@ export type TargetCapability = {
   capability_type: CapabilityType
   enabled: boolean
   hosting: CapabilityHosting
-  /** agent | dd | http | simulated | serial | unconfigured | invalid */
+  /** agent | dd | simulated | serial | unconfigured | invalid */
   mode: string
   // Admin-only fields
   agent_id?: string | null
@@ -106,7 +106,6 @@ export type Target = {
   location: string | null
   status: 'available' | 'maintenance' | 'retired'
   status_reason: string | null
-  tags: string[]
   enabled: boolean
   capabilities: TargetCapability[]
   teams?: string[]
@@ -132,8 +131,7 @@ export type Reservation = {
 export type WaitlistEntry = {
   id: string
   user_id: string
-  target_id: string | null
-  tag: string | null
+  target_id: string
   duration_minutes: number
   note: string | null
   status: string
@@ -205,6 +203,64 @@ export type AgentResource = {
   updated_at: string
 }
 
+export type AgentProfileSummary = {
+  profile_id: string
+  resource_type: 'tunnel' | 'deploy'
+}
+
+export type AgentManagedResource =
+  | {
+      resource_key: string
+      resource_type: 'tunnel'
+      display_name: string
+      metadata:
+        | { host: string; port: number; protocol: 'tcp' }
+        | { host: string; port: number; protocol: 'ssh'; host_key_sha256: string }
+        | { host: string; port: number; protocol: 'telnet' }
+        | { profile_id: string }
+    }
+  | {
+      resource_key: string
+      resource_type: 'deploy'
+      display_name: string
+      metadata: { profile_id: string }
+    }
+
+export type AgentManagedConfig = {
+  schema_version: 1
+  resources: AgentManagedResource[]
+}
+
+export type AgentConfigApply = {
+  version: number
+  status: 'pending' | 'applied' | 'failed' | 'rolled_back'
+  message: string
+  digest: string
+  attempts: number
+  reported_at: string | null
+}
+
+export type AgentConfigState = {
+  agent_id: string
+  desired_version: number
+  config: AgentManagedConfig | null
+  config_sha256: string | null
+  apply: AgentConfigApply | null
+  profiles: AgentProfileSummary[]
+}
+
+export type AgentConfigVersion = {
+  id: string
+  agent_id: string
+  version: number
+  schema_version: number
+  config: AgentManagedConfig
+  config_sha256: string
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
 export type Agent = {
   id: string
   name: string
@@ -217,6 +273,7 @@ export type Agent = {
   credential_prefix: string | null
   credential_created_at: string | null
   credential_revoked_at: string | null
+  profiles: AgentProfileSummary[]
   resources: AgentResource[]
 }
 
@@ -284,7 +341,6 @@ export type TargetCreateInput = {
   enabled?: boolean
   status?: Target['status']
   status_reason?: string | null
-  tags?: string[]
   capabilities?: TargetCapabilityCreateInput[]
 }
 
@@ -384,7 +440,6 @@ export type UsageReport = {
   targets: {
     target_id: string
     name: string
-    tags: string[]
     reservations: number
     users: number
     booked_hours: number
@@ -392,7 +447,6 @@ export type UsageReport = {
     idle_reservations: number
     idle_hours: number
   }[]
-  tags: { tag: string; targets: number; reservations: number; booked_hours: number; utilisation_percent: number }[]
   users: {
     user_id: string
     reservations: number
@@ -414,7 +468,7 @@ export type UsageReport = {
   }
 }
 
-export type UsageCsvKind = 'targets' | 'tags' | 'users' | 'teams' | 'idle' | 'waitlist'
+export type UsageCsvKind = 'targets' | 'users' | 'teams' | 'idle' | 'waitlist'
 
 export type Team = {
   id: string

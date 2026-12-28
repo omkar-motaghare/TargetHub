@@ -17,9 +17,49 @@ For installation and configuration see the [agent guide](agent-guide.md).
 | `POST /api/v1/agents/{id}/heartbeat` | Every `heartbeat_interval` s: hostname, agent version, platform, resource inventory |
 | `POST /api/v1/agents/{id}/operations/poll` | Long-poll (up to `wait_seconds`) for the next operation; leases it to this agent |
 | `POST /api/v1/agents/{id}/operations/{op}/complete` | Report `success`, `message`, `data` |
+| `GET /api/v1/agents/{id}/config` | Admin: current desired version, apply state and profile catalog |
+| `PUT /api/v1/agents/{id}/config` | Admin: publish an optimistic, immutable desired revision |
+| `GET /api/v1/agents/{id}/config/versions` | Admin: bounded immutable config history |
+| `POST /api/v1/agents/{id}/config/signing-key` | Agent credential: legacy migration key issuance |
+| `POST /api/v1/agents/{id}/config/pull` | Agent credential: pull a newer signed envelope, or `config: null` |
+| `POST /api/v1/agents/{id}/config/apply` | Agent credential: idempotently report `applied`, `failed` or `rolled_back` |
 
 An agent is **online** while heartbeats arrive (offline after 45 s without one, configurable with
 `TARGETHUB_AGENT_OFFLINE_AFTER_SECONDS`).
+
+## Managed configuration
+
+Publish payloads contain `expected_version` and:
+
+```json
+{
+  "schema_version": 1,
+  "resources": [
+    {"resource_key":"tunnel:board-ssh","resource_type":"tunnel","display_name":"Board SSH",
+     "metadata":{"host":"192.168.50.21","port":22,"protocol":"tcp"}},
+    {"resource_key":"deploy:stm32","resource_type":"deploy","display_name":"STM32 flash",
+     "metadata":{"profile_id":"flash-stm32"}}
+  ]
+}
+```
+
+Direct `tcp`, pinned `ssh`, `telnet` tunnels and `deploy`/`tunnel` profile IDs are accepted. Unknown fields, serial/power
+types, commands, executables, shell text, URLs, environment values and centrally supplied credentials
+are rejected. A stale `expected_version` returns 409; publishing the same body still creates a new
+explicit version.
+
+The Hub derives a 256-bit per-Agent key from `SECRET_KEY` using the domain-separated HMAC input
+`targethub-agent-config-signing:v1:<agent-id>`. It returns the key only at enrollment or through the
+credential-authenticated legacy issuance endpoint. JSON signature input is canonicalized with sorted
+keys and compact UTF-8 separators, and binds `agent_id`, version, schema, config, digest and issuance
+time. The Agent verifies with constant-time HMAC comparison; changing a byte or using another Agent's
+key fails closed.
+
+Heartbeats include only bounded `{profile_id, resource_type}` summaries. Required
+`agent.config.publish`, `agent.config.apply` and `agent.config.signing_key.issue` audit events commit
+atomically with the corresponding operation. Audit payloads contain no key, credential or desired
+config body. Apply reports are idempotent by exact version/status/message, and `failed`/`rolled_back`
+does not rewrite Hub history.
 
 ## Operations
 
@@ -30,7 +70,6 @@ request immediately.
 | Resource type | Operations | Notes |
 | --- | --- | --- |
 | serial | `open`, `read` (`size`, `wait_ms` ≤ 5000), `write` (`text`), `close` | Reader thread buffers up to 1 MiB per port; a new session takes over a port from an ended one |
-| power | `status`, `on`, `off`, `cycle`, `reset` | GPIO or DD; per-resource lock |
 | deploy | `deploy` (`url`, `sha256`), `status` | Download, verify, run local command; may run detached (`wait=false` → HTTP 202) |
 
 Validation happens twice: the server checks session ownership, expiry, capability binding and operation
@@ -55,6 +94,24 @@ Then:
 - client → server: `input` (`data`), `ping`.
 
 Input and output are recorded in the session transcript (`GET /api/v1/sessions/{id}/serial/log`).
+
+## Browser terminal WebSocket
+
+`/api/v1/sessions/{id}/terminal/ws` accepts the token in its first text frame, followed by one
+`connect` or `resume` control. Terminal input/output are binary frames; resize, ping and close are text
+controls. Reads and writes are limited to 64 KiB, and resize to 500 columns by 200 rows.
+
+SSH authentication is sealed with Agent-specific AES-256-GCM before queueing and bound to Agent,
+session, resource and protocol. The Agent verifies the configured SHA-256 host-key pin before
+authentication. Passwords, passphrases, keys, usernames, keystrokes and remote output are neither
+persisted nor audited. Unexpected disconnects permit a 15-second resume without retaining/replaying
+credentials. The raw `/sessions/{id}/tunnel/ws` protocol and CLI remain separate and unchanged.
+
+The Hub persists a monotonic terminal generation on the session. Every terminal read, write, resize,
+resume and close carries that generation; the Agent validates it under the same per-resource lifecycle
+lock used for execution. Stale operations cannot terminate or mutate a newer resumed channel.
+
+Terminal transcript, FTP, SFTP, SCP, upload and download endpoints do not exist.
 
 ## Simulated resources
 

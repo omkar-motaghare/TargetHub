@@ -2,16 +2,379 @@ import React, { useEffect, useMemo, useState } from 'react'
 
 import Toast from '../../components/Toast'
 import {
+  ApiError,
   createAgentEnrollment,
   disableAgent,
   enableAgent,
+  getAgentConfig,
   listAgentEnrollments,
+  listAgentConfigVersions,
   listAgents,
   listTargets,
+  publishAgentConfig,
   revokeAgentCredential,
 } from '../../services/api'
-import type { Agent, AgentEnrollment, Target } from '../../services/types'
+import type {
+  Agent,
+  AgentConfigState,
+  AgentConfigVersion,
+  AgentEnrollment,
+  AgentManagedResource,
+  Target,
+} from '../../services/types'
+import { copyText } from '../../utils/clipboard'
 import { errorMessage, prettyDate } from '../../utils/ui'
+
+function newDirectTunnel(index: number): AgentManagedResource {
+  return {
+    resource_key: `tunnel:resource-${index + 1}`,
+    resource_type: 'tunnel',
+    display_name: `Managed tunnel ${index + 1}`,
+    metadata: { host: '', port: 22, protocol: 'tcp' },
+  }
+}
+
+function supportsManagedConfig(version: string | null | undefined): boolean {
+  if (!version) return false
+  const [major = 0, minor = 0] = version
+    .split('.')
+    .slice(0, 2)
+    .map((part) => Number.parseInt(part, 10))
+  return major > 0 || (major === 0 && minor >= 3)
+}
+
+function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
+  const [state, setState] = useState<AgentConfigState | null>(null)
+  const [history, setHistory] = useState<AgentConfigVersion[]>([])
+  const [resources, setResources] = useState<AgentManagedResource[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const managedSupported = supportsManagedConfig(agent.agent_version)
+
+  async function load(preserveDraft = false): Promise<void> {
+    setLoading(true)
+    try {
+      const [nextState, versions] = await Promise.all([
+        getAgentConfig(agent.id),
+        listAgentConfigVersions(agent.id),
+      ])
+      setState(nextState)
+      setHistory(versions)
+      if (!preserveDraft) setResources(nextState.config?.resources || [])
+    } catch (loadError) {
+      setError(errorMessage(loadError))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (managedSupported) void load()
+    else setLoading(false)
+  }, [agent.id, managedSupported])
+
+  if (!managedSupported) {
+    return (
+      <details className="agent-config">
+        <summary>Managed configuration</summary>
+        <div className="inline-note warn">
+          This Agent is running {agent.agent_version || 'an older version'} and does not support
+          managed configuration. Upgrade it to Agent 0.3.0 or newer before publishing resources.
+        </div>
+      </details>
+    )
+  }
+
+  const profiles = state?.profiles || agent.profiles || []
+  const availableProfiles = (resourceType: 'tunnel' | 'deploy') =>
+    profiles.filter((profile) => profile.resource_type === resourceType)
+
+  function validationError(): string | null {
+    const keys = new Set<string>()
+    for (const resource of resources) {
+      if (!resource.resource_key.trim() || !resource.display_name.trim()) {
+        return 'Resource keys and display names are required.'
+      }
+      if (keys.has(resource.resource_key)) return 'Resource keys must be unique.'
+      keys.add(resource.resource_key)
+      if (resource.resource_type === 'tunnel' && 'host' in resource.metadata) {
+        if (
+          !resource.metadata.host.trim()
+          || !Number.isInteger(resource.metadata.port)
+          || resource.metadata.port < 1
+          || resource.metadata.port > 65535
+        ) {
+          return 'Direct tunnels require a host and port from 1 to 65535.'
+        }
+        if (
+          resource.metadata.protocol === 'ssh'
+          && !/^SHA256:[A-Za-z0-9+/_-]{43}=?$/.test(resource.metadata.host_key_sha256)
+        ) {
+          return 'SSH tunnels require a SHA256:<base64> host-key fingerprint.'
+        }
+      } else {
+        const profileId = 'profile_id' in resource.metadata ? resource.metadata.profile_id : ''
+        if (!availableProfiles(resource.resource_type).some((profile) => profile.profile_id === profileId)) {
+          return `Profile "${profileId || '(none)'}" is not available on this Agent.`
+        }
+      }
+    }
+    return null
+  }
+
+  function updateResource(index: number, update: Partial<AgentManagedResource>): void {
+    setResources((current) =>
+      current.map((resource, resourceIndex) =>
+        resourceIndex === index ? ({ ...resource, ...update } as AgentManagedResource) : resource,
+      ),
+    )
+  }
+
+  async function save(): Promise<void> {
+    const invalid = validationError()
+    if (!state || invalid) {
+      if (invalid) setError(invalid)
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const next = await publishAgentConfig(agent.id, state.desired_version, {
+        schema_version: 1,
+        resources,
+      })
+      setState(next)
+      setResources(next.config?.resources || [])
+      setHistory(await listAgentConfigVersions(agent.id))
+    } catch (saveError) {
+      if (
+        (saveError instanceof ApiError || (typeof saveError === 'object' && saveError !== null && 'status' in saveError))
+        && (saveError as { status?: number }).status === 409
+      ) {
+        await load(true)
+        setError(`Configuration changed elsewhere. Draft retained; review and save again. ${errorMessage(saveError)}`)
+      } else {
+        setError(errorMessage(saveError))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const validation = validationError()
+  const unchanged = JSON.stringify(resources) === JSON.stringify(state?.config?.resources || [])
+
+  return (
+    <details className="agent-config">
+      <summary>Managed configuration</summary>
+      {loading && !state ? (
+        <p className="muted">Loading configuration...</p>
+      ) : (
+        <div className="agent-config-body">
+          <div className="inline-status">
+            <strong>Desired version {state?.desired_version || 0}</strong>
+            <span>
+              Apply: {state?.apply ? state.apply.status : 'local configuration only'}
+              {state?.apply?.reported_at ? ` · ${prettyDate(state.apply.reported_at)}` : ''}
+            </span>
+          </div>
+          {state?.apply?.message && <p className="muted small">{state.apply.message}</p>}
+          {error && <p className="form-error" role="alert">{error}</p>}
+
+          <div className="agent-config-resources">
+            {resources.map((resource, index) => {
+              const directMetadata = resource.resource_type === 'tunnel' && 'host' in resource.metadata
+                ? resource.metadata
+                : null
+              const profileMetadata = 'profile_id' in resource.metadata ? resource.metadata : null
+              const profilesForType = availableProfiles(resource.resource_type)
+              return (
+                <fieldset className="agent-config-resource" key={index}>
+                  <legend>Managed resource {index + 1}</legend>
+                  <label>
+                    Type
+                    <select
+                      className="input"
+                      value={resource.resource_type}
+                      onChange={(event) => {
+                        const type = event.target.value as 'tunnel' | 'deploy'
+                        updateResource(index, {
+                          resource_type: type,
+                          metadata: type === 'tunnel'
+                            ? { host: '', port: 22, protocol: 'tcp' }
+                            : { profile_id: '' },
+                        } as Partial<AgentManagedResource>)
+                      }}
+                    >
+                      <option value="tunnel">Tunnel</option>
+                      <option value="deploy">Deploy</option>
+                    </select>
+                  </label>
+                  <label>
+                    Resource key
+                    <input
+                      className="input"
+                      value={resource.resource_key}
+                      onChange={(event) => updateResource(index, { resource_key: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Display name
+                    <input
+                      className="input"
+                      value={resource.display_name}
+                      onChange={(event) => updateResource(index, { display_name: event.target.value })}
+                    />
+                  </label>
+                  {resource.resource_type === 'tunnel' && (
+                    <label>
+                      Tunnel mode
+                      <select
+                        className="input"
+                        value={directMetadata ? 'direct' : 'profile'}
+                        onChange={(event) =>
+                          updateResource(index, {
+                            metadata: event.target.value === 'direct'
+                              ? { host: '', port: 22, protocol: 'tcp' }
+                              : { profile_id: '' },
+                          })
+                        }
+                      >
+                        <option value="direct">Direct TCP</option>
+                        <option value="profile">Local profile</option>
+                      </select>
+                    </label>
+                  )}
+                  {resource.resource_type === 'tunnel' && directMetadata ? (
+                    <>
+                      <label>
+                        Protocol
+                        <select
+                          className="input"
+                          value={directMetadata.protocol}
+                          onChange={(event) => {
+                            const protocol = event.target.value as 'tcp' | 'ssh' | 'telnet'
+                            const metadata = {
+                              host: directMetadata.host,
+                              port: directMetadata.port,
+                              protocol,
+                              ...(protocol === 'ssh' ? { host_key_sha256: '' } : {}),
+                            } as typeof directMetadata
+                            updateResource(index, { metadata })
+                          }}
+                        >
+                          <option value="tcp">Raw TCP</option>
+                          <option value="ssh">SSH terminal</option>
+                          <option value="telnet">Telnet terminal</option>
+                        </select>
+                      </label>
+                      <label>
+                        Host
+                        <input
+                          className="input"
+                          value={directMetadata.host}
+                          onChange={(event) =>
+                            updateResource(index, {
+                              metadata: { ...directMetadata, host: event.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        TCP port
+                        <input
+                          className="input"
+                          type="number"
+                          min={1}
+                          max={65535}
+                          value={directMetadata.port}
+                          onChange={(event) =>
+                            updateResource(index, {
+                              metadata: { ...directMetadata, port: Number(event.target.value) },
+                            })
+                          }
+                        />
+                      </label>
+                      {directMetadata.protocol === 'ssh' && (
+                        <label>
+                          SSH host-key fingerprint
+                          <input
+                            className="input mono"
+                            placeholder="SHA256:..."
+                            value={directMetadata.host_key_sha256}
+                            onChange={(event) =>
+                              updateResource(index, {
+                                metadata: { ...directMetadata, host_key_sha256: event.target.value.trim() },
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+                      <p className="muted small">
+                        Browser SSH never trusts an unknown host key. Local profiles supply protocol and pin policy on the Agent.
+                      </p>
+                    </>
+                  ) : (
+                    <label>
+                      Local profile
+                      <select
+                        className="input"
+                        value={profileMetadata?.profile_id || ''}
+                        onChange={(event) => updateResource(index, { metadata: { profile_id: event.target.value } })}
+                      >
+                        <option value="">Select an available profile</option>
+                        {profilesForType.map((profile) => (
+                          <option key={profile.profile_id} value={profile.profile_id}>{profile.profile_id}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <button
+                    className="button ghost"
+                    type="button"
+                    onClick={() => setResources((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                  >
+                    Remove
+                  </button>
+                </fieldset>
+              )
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button className="button secondary" type="button" onClick={() => setResources((current) => [...current, newDirectTunnel(current.length)])}>
+              Add managed resource
+            </button>
+            <button className="button" type="button" onClick={() => void save()} disabled={saving || unchanged || Boolean(validation)}>
+              {saving ? 'Publishing...' : 'Save version'}
+            </button>
+          </div>
+          {validation && <p className="muted small">{validation}</p>}
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr><th>Version</th><th>Published by</th><th>Published</th><th>Digest</th></tr>
+              </thead>
+              <tbody>
+                {history.length ? history.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.version}</td>
+                    <td>{item.created_by}</td>
+                    <td>{prettyDate(item.created_at)}</td>
+                    <td className="mono">{item.config_sha256.slice(0, 12)}</td>
+                  </tr>
+                )) : (
+                  <tr><td className="empty" colSpan={4}>No published versions</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </details>
+  )
+}
 
 export default function AdminAgents() {
   const [platform, setPlatform] = useState<'linux' | 'windows'>('linux')
@@ -23,7 +386,7 @@ export default function AdminAgents() {
   const [latestEnrollment, setLatestEnrollment] = useState<AgentEnrollment | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
 
   useEffect(() => {
     void load()
@@ -38,13 +401,13 @@ export default function AdminAgents() {
       setTargets(targetRows)
       setEnrollments(enrollmentRows)
     } catch (error) {
-      setMessage(errorMessage(error))
+      setMessage({ kind: 'error', text: errorMessage(error) })
     } finally {
       setLoading(false)
     }
   }
 
-  // resource id -> "TARGET · capability" labels, so admins see what each port or relay is wired to.
+  // resource id -> "TARGET · capability" labels, so admins see what each resource is wired to.
   const usedBy = useMemo(() => {
     const map: Record<string, string[]> = {}
     for (const target of targets) {
@@ -55,13 +418,13 @@ export default function AdminAgents() {
     return map
   }, [targets])
 
-  // Network interfaces and GPIO chips are informational; hide them unless asked.
-  const HARDWARE_TYPES = ['serial', 'power', 'reset', 'deploy', 'tunnel']
+  // Network interfaces and raw USB inventory are informational; hide them unless asked.
+  const HARDWARE_TYPES = ['serial', 'deploy', 'tunnel']
 
   async function handleCreate(event: React.FormEvent): Promise<void> {
     event.preventDefault()
     if (!name.trim()) {
-      setMessage('Agent name is required.')
+      setMessage({ kind: 'error', text: 'Agent name is required.' })
       return
     }
     setBusy(true)
@@ -72,7 +435,7 @@ export default function AdminAgents() {
       setName('')
       await load()
     } catch (error) {
-      setMessage(errorMessage(error))
+      setMessage({ kind: 'error', text: errorMessage(error) })
     } finally {
       setBusy(false)
     }
@@ -85,7 +448,7 @@ export default function AdminAgents() {
       await disableAgent(agentId)
       await load()
     } catch (error) {
-      setMessage(errorMessage(error))
+      setMessage({ kind: 'error', text: errorMessage(error) })
     } finally {
       setBusy(false)
     }
@@ -98,7 +461,7 @@ export default function AdminAgents() {
       await enableAgent(agentId)
       await load()
     } catch (error) {
-      setMessage(errorMessage(error))
+      setMessage({ kind: 'error', text: errorMessage(error) })
     } finally {
       setBusy(false)
     }
@@ -112,15 +475,28 @@ export default function AdminAgents() {
       await revokeAgentCredential(agentId)
       await load()
     } catch (error) {
-      setMessage(errorMessage(error))
+      setMessage({ kind: 'error', text: errorMessage(error) })
     } finally {
       setBusy(false)
     }
   }
 
+  async function copyInstallCommand(): Promise<void> {
+    if (!latestEnrollment) return
+    const command = platform === 'windows'
+      ? latestEnrollment.install_command_windows
+      : latestEnrollment.install_command
+    try {
+      await copyText(command || '')
+      setMessage({ kind: 'info', text: `${platform === 'windows' ? 'Windows' : 'Linux'} command copied.` })
+    } catch (error) {
+      setMessage({ kind: 'error', text: errorMessage(error) })
+    }
+  }
+
   return (
     <div className="grid" style={{ gap: '1rem' }}>
-      {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
+      {message && <Toast kind={message.kind} text={message.text} onDismiss={() => setMessage(null)} />}
 
       <div className="card">
         <div className="page-head">
@@ -170,11 +546,7 @@ export default function AdminAgents() {
           <button
             className="button ghost"
             type="button"
-            onClick={() =>
-              void navigator.clipboard?.writeText(
-                (platform === 'windows' ? latestEnrollment.install_command_windows : latestEnrollment.install_command) || '',
-              )
-            }
+            onClick={() => void copyInstallCommand()}
           >
             Copy command
           </button>
@@ -258,6 +630,7 @@ export default function AdminAgents() {
                     Revoke credential
                   </button>
                 </div>
+                <AgentManagedConfigEditor agent={agent} />
               </article>
             )
           })}

@@ -624,6 +624,16 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 .power-state.off { background: rgba(102, 112, 133, 0.15); color: var(--disabled); }
 
 .terminal-host { height: 420px; background: #0b1622; border-radius: 10px; padding: 6px; overflow: hidden; }
+.terminal-credentials {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 0.75rem;
+	align-items: end;
+	margin-bottom: 0.75rem;
+}
+.terminal-credentials label { display: grid; gap: 0.25rem; color: var(--muted); font-size: 0.82rem; }
+.terminal-credentials p, .terminal-credentials button { grid-column: 1 / -1; margin: 0; }
+.terminal-key { min-height: 9rem; resize: vertical; }
 
 .modal-backdrop {
 	position: fixed; inset: 0; background: rgba(12, 22, 34, 0.45); display: grid; place-items: center; z-index: 50; padding: 1rem;
@@ -806,6 +816,24 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 }
 
 .tile-details dt { color: var(--muted); }
+
+.agent-config { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+.agent-config summary { cursor: pointer; color: var(--brand-dark); font-weight: 700; }
+.agent-config-body { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+.agent-config-resources { display: grid; gap: 0.75rem; }
+.agent-config-resource {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	gap: 0.6rem;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 0.75rem;
+}
+.agent-config-resource legend { padding: 0 0.25rem; font-size: 0.8rem; font-weight: 700; }
+.agent-config-resource label { display: grid; gap: 0.25rem; color: var(--muted); font-size: 0.8rem; }
+.agent-config-resource .button { align-self: end; }
+.inline-status { display: flex; gap: 1rem; justify-content: space-between; flex-wrap: wrap; }
+.form-error { color: var(--danger); margin: 0; }
 .tile-details dd { margin: 0; overflow-wrap: anywhere; }
 
 .tile-capability-line {
@@ -834,6 +862,64 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 	background: var(--reserved);
 	border-color: var(--reserved);
 	color: white;
+}
+
+.power-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.45rem;
+	min-height: 2.25rem;
+	padding: 0.4rem 0.65rem;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--bg-card);
+	color: var(--ink);
+	font: inherit;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.power-toggle:disabled {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+
+.power-toggle-label,
+.power-toggle-state {
+	font-size: 0.85rem;
+}
+
+.power-toggle-track {
+	position: relative;
+	width: 2rem;
+	height: 1rem;
+	border-radius: 999px;
+	background: var(--disabled);
+	transition: background 160ms ease;
+}
+
+.power-toggle-knob {
+	position: absolute;
+	top: 0.13rem;
+	left: 0.13rem;
+	width: 0.74rem;
+	height: 0.74rem;
+	border-radius: 50%;
+	background: white;
+	transition: transform 160ms ease;
+}
+
+.power-toggle.on .power-toggle-track {
+	background: var(--success);
+}
+
+.power-toggle.on .power-toggle-knob {
+	transform: translateX(1rem);
+}
+
+.power-toggle.on {
+	border-color: color-mix(in srgb, var(--success) 45%, var(--line));
 }
 
 @media (hover: none) {

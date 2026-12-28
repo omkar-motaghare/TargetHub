@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+### Changed
+- Target tags and reserve-any-by-tag flows were removed. Waitlists and reports now operate on explicit targets.
+- Power capabilities are DD-only; Agent GPIO and generic HTTP power controllers are no longer supported.
+
 ### Added
+- Browser SSH and Telnet terminals: Agent-terminated Paramiko/IAC sessions over a
+  session-authorized WSS relay, xterm credential UI, pinned SSH host keys, sealed
+  one-time AES-GCM authentication envelopes, bounded resume and resize. Terminal
+  bytes and credentials are not persisted or audited. Raw CLI TCP tunnels remain
+  unchanged; browser FTP, SFTP and file transfer are not provided.
+- Centralized Agent configuration: immutable signed desired revisions for approved direct TCP tunnels
+  and deploy/tunnel profile IDs, crash-safe Agent apply, durable audit, heartbeat profile summaries and
+  a structured Admin editor. No Hub-managed command, secret, arbitrary host, serial or power control.
 - Production install hardening: loopback-safe default API binding, explicit Caddy HTTPS domain flow on
   Linux and Windows, and installer tests that use fake Docker/sudo commands rather than host privileges.
 - PostgreSQL backup preflight and transactional restore checks, including a live backup/mutate/restore CI
@@ -39,6 +51,9 @@
   BusyBox-safe group membership, stable SSH/serial resources and hardened reboot persistence.
 
 ### Fixed
+- The production Docker requirements now install `cryptography`, which is required by the Hub's
+  browser-terminal AES-GCM service; this removes a worker-boot failure that is not visible in the
+  development environment.
 - Documentation now has a first-user lab walkthrough, current production evidence and a strict
   MkDocs CI build; malformed repository/download placeholders were corrected. Frontend lockfiles were
   updated to remove the reported React Router and `ws` advisories.
@@ -52,8 +67,13 @@
   close Agent-side sockets/helpers promptly after client disconnect.
 
 ### Upgrade notes
-- Three migrations run automatically (`artifacts`, health checks, teams). Back up before upgrading. Uploaded artifacts
-  are stored in the `artifacts` volume, which `scripts/backup.sh` does not include.
+- Migrations run automatically on startup. Back up before upgrading. The current head is
+  `20261228_01`, including centralized Agent configuration and the per-session terminal generation
+  used to reject stale SSH/Telnet reconnect and close operations.
+- Deploy and migrate the Hub before upgrading Agents. Then replace/reinstall the Agent runtime on every
+  rig that will use browser SSH/Telnet and verify it returns online. Existing Agents can retain serial,
+  DD and raw tunnel workflows, but must run the matching latest runtime for browser terminals.
+- Uploaded artifacts are stored in the `artifacts` volume, which `scripts/backup.sh` does not include.
 
 ## v0.2.0 — 2026-10-27
 

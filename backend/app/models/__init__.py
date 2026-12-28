@@ -1,4 +1,5 @@
 from app.models.agent import Agent, AgentEnrollment, AgentResource
+from app.models.agent_config import AgentConfigApply, AgentConfigVersion
 from app.models.agent_operation import AgentOperation
 from app.models.artifact import Artifact
 from app.models.audit import AuditLog
@@ -14,6 +15,8 @@ from app.models.team import Team, TeamMember, TeamTarget
 
 __all__ = [
     "Agent",
+    "AgentConfigApply",
+    "AgentConfigVersion",
     "AgentEnrollment",
     "AgentOperation",
     "AgentResource",

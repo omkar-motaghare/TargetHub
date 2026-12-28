@@ -345,18 +345,6 @@ export function activate(context: vscode.ExtensionContext): void {
     void vscode.window.showInformationMessage(`TargetHub: reserved ${chosen.label} for ${minutes} minutes`)
   })
 
-  register('targethub.reserveTag', async () => {
-    const hub = await client(context)
-    const tags = [...new Set((await hub.listTargets()).flatMap((t) => t.tags ?? []))].sort()
-    const tag = await pick(tags.map((label) => ({ label })), 'Reserve any free target with tag')
-    if (!tag) return
-    const minutes = await askMinutes()
-    if (!minutes) return
-    const reservation = await hub.reserveAny(tag.label, minutes)
-    const target = (await hub.listTargets()).find((t) => t.id === reservation.target_id)
-    void vscode.window.showInformationMessage(`TargetHub: reserved ${target?.name ?? reservation.target_id} for ${minutes} minutes`)
-  })
-
   const pickReservation = async (hub: HubClient, placeHolder: string) => {
     const names = Object.fromEntries((await hub.listTargets()).map((t) => [t.id, t.name]))
     return pick(
@@ -396,7 +384,6 @@ export function activate(context: vscode.ExtensionContext): void {
       [
         { label: 'View waitlist' },
         { label: 'Join for a target' },
-        { label: 'Join by tag' },
         { label: 'Leave waitlist' },
       ],
       'Waitlist action',
@@ -409,7 +396,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (action.label === 'Leave waitlist') {
       const entries = await pick(
         (await hub.listWaitlist()).map((entry) => ({
-          label: entry.target_id ?? entry.tag ?? entry.id,
+          label: entry.target_id,
           description: `${entry.status}${entry.position ? ` · position ${entry.position}` : ''}`,
           id: entry.id,
         })),
@@ -423,18 +410,12 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     const minutes = await askMinutes()
     if (!minutes) return
-    if (action.label === 'Join by tag') {
-      const tag = await pick((await hub.listTags()).map((label) => ({ label })), 'Tag to wait for')
-      if (!tag) return
-      await hub.joinWaitlist(undefined, tag.label, minutes)
-    } else {
-      const target = await pick(
-        (await hub.listTargets()).map((item) => ({ label: item.name, id: item.id })),
-        'Target to wait for',
-      )
-      if (!target) return
-      await hub.joinWaitlist(target.id, undefined, minutes)
-    }
+    const target = await pick(
+      (await hub.listTargets()).map((item) => ({ label: item.name, id: item.id })),
+      'Target to wait for',
+    )
+    if (!target) return
+    await hub.joinWaitlist(target.id, minutes)
     void vscode.window.showInformationMessage(`TargetHub: joined waitlist for ${minutes} minutes`)
   })
 

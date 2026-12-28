@@ -23,7 +23,7 @@ class AppSetting(Base):
 
 
 class WaitlistEntry(Base):
-    """A user waiting for a specific target, or for any target carrying a tag."""
+    """A user waiting for a specific target."""
 
     __tablename__ = "waitlist_entries"
 
@@ -32,6 +32,7 @@ class WaitlistEntry(Base):
     target_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("targets.id", ondelete="CASCADE"), index=True
     )
+    # Retained for migration compatibility with 0.2 databases.
     tag: Mapped[str | None] = mapped_column(String(64), index=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     note: Mapped[str | None] = mapped_column(String(500))

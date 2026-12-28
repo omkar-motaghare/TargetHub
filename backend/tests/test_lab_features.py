@@ -1,4 +1,4 @@
-"""Reservation policy, extend, reserve-any, calendar, maintenance, waitlist, notifications, webhooks."""
+"""Reservation policy, extend, calendar, maintenance, waitlist, notifications, webhooks."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from app.services.scheduler import run_maintenance
 from tests.helpers import api_client, auth, bootstrap, create_user, enroll_agent, heartbeat, reserve
 
 
-def _target(client, admin, name, tags=()):
-    response = client.post("/api/v1/targets", json={"name": name, "tags": list(tags)}, headers=auth(admin))
+def _target(client, admin, name):
+    response = client.post("/api/v1/targets", json={"name": name}, headers=auth(admin))
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -72,23 +72,6 @@ def test_extend_updates_reservation_and_sessions_and_respects_next_booking(tmp_p
         assert blocked.status_code == 409 and "bob" in blocked.json()["detail"]
         not_owner = client.post(f"/api/v1/reservations/{mine['id']}/extend", json={"extend_minutes": 1}, headers=auth(bob))
         assert not_owner.status_code == 409
-
-
-def test_reserve_any_by_tag_picks_free_board(tmp_path, monkeypatch):
-    with api_client(tmp_path, monkeypatch) as (client, _db):
-        admin = bootstrap(client)
-        alice, bob = create_user(client, admin, "alice"), create_user(client, admin, "bob")
-        _target(client, admin, "N1", ["stm32-nucleo"])
-        _target(client, admin, "N2", ["STM32-Nucleo", "lab-a"])
-        _target(client, admin, "OTHER", ["esp32"])
-        first = client.post("/api/v1/reservations/any", json={"tag": "stm32-nucleo", "duration_minutes": 30}, headers=auth(alice))
-        second = client.post("/api/v1/reservations/any", json={"tag": "stm32-nucleo", "duration_minutes": 30}, headers=auth(bob))
-        assert first.status_code == 201 and second.status_code == 201
-        assert first.json()["target_id"] != second.json()["target_id"]
-        third = client.post("/api/v1/reservations/any", json={"tag": "stm32-nucleo", "duration_minutes": 30}, headers=auth(admin))
-        assert third.status_code == 409 and "busy" in third.json()["detail"]
-        assert client.get("/api/v1/targets/tags", headers=auth(alice)).json() == ["esp32", "lab-a", "stm32-nucleo"]
-        assert [t["name"] for t in client.get("/api/v1/targets?tag=esp32", headers=auth(alice)).json()] == ["OTHER"]
 
 
 def test_availability_and_calendar_are_visible_to_everyone(tmp_path, monkeypatch):
@@ -149,16 +132,24 @@ def test_waitlist_auto_reserves_when_target_is_released(tmp_path, monkeypatch):
         assert client.get("/api/v1/notifications?unread=true", headers=auth(bob)).json() == []
 
 
-def test_waitlist_by_tag_and_leaving(tmp_path, monkeypatch):
+def test_waitlist_can_be_left_and_rejoined(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)
         alice, bob = create_user(client, admin, "alice"), create_user(client, admin, "bob")
-        board = _target(client, admin, "N1", ["nucleo"])
+        board = _target(client, admin, "N1")
         held = reserve(client, alice, board["id"])
-        entry = client.post("/api/v1/waitlist", json={"tag": "nucleo", "duration_minutes": 30}, headers=auth(bob)).json()
+        entry = client.post(
+            "/api/v1/waitlist",
+            json={"target_id": board["id"], "duration_minutes": 30},
+            headers=auth(bob),
+        ).json()
         assert client.delete(f"/api/v1/waitlist/{entry['id']}", headers=auth(alice)).status_code == 404
         assert client.delete(f"/api/v1/waitlist/{entry['id']}", headers=auth(bob)).json()["status"] == "cancelled"
-        again = client.post("/api/v1/waitlist", json={"tag": "nucleo", "duration_minutes": 30}, headers=auth(bob)).json()
+        again = client.post(
+            "/api/v1/waitlist",
+            json={"target_id": board["id"], "duration_minutes": 30},
+            headers=auth(bob),
+        ).json()
         assert again["status"] == "waiting"
         client.post(f"/api/v1/reservations/{held['id']}/release", headers=auth(alice))
         assert client.get("/api/v1/reservations", headers=auth(bob)).json()[0]["target_id"] == board["id"]

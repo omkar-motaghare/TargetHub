@@ -9,7 +9,7 @@ import AdminTeams from './Teams'
 vi.mock('../../services/api')
 
 const target = (id: string, name: string) =>
-  ({ id, name, status: 'available', tags: [], capabilities: [], enabled: true }) as unknown as Target
+  ({ id, name, status: 'available', capabilities: [], enabled: true }) as unknown as Target
 const user = (username: string) => ({ id: 1, username, roles: ['user'], created_at: null }) as UserAdmin
 const firmware: Team = { id: 'tm1', name: 'firmware', description: 'FW team', members: ['alice'], target_ids: ['t1'] }
 

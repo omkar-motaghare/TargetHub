@@ -94,7 +94,7 @@ As administrator:
 5. Expand its resources. The current Pi should report:
    - one stable FTDI serial resource;
    - `tunnel:raspberrypi5-ssh`;
-   - GPIO chips and USB devices.
+   - USB devices and configured tunnel/deployment resources.
 
 If the Agent is offline:
 
@@ -119,7 +119,7 @@ Open **Admin → Targets**. The current lab target is:
 If you are adding another target:
 
 1. Select **Add target**.
-2. Enter a unique name and optional lab/location/tags.
+2. Enter a unique name and optional lab/location.
 3. Add one capability at a time.
 4. For an Agent capability, select the Agent and its exact reported resource.
 5. Save, then check that the target has no configuration warning.
@@ -232,7 +232,7 @@ Never include `.env`, passwords, Agent credentials, invitation URLs or API token
 These are real limitations, not setup mistakes:
 
 - DD power has not been tested against the authoritative DD API or a live DD endpoint.
-- no real GPIO relay is wired, so power polarity/cycle is unverified;
+- no live DD endpoint is configured, so DD power/cycle is unverified;
 - the J-Link is detected on USB but ARM64 SEGGER software and a board Commander Script are absent;
 - the Pi cannot currently reach external NTP/DNS, so its clock is stale and HTTPS Agent enrollment remains blocked;
 - Windows Agent, public TLS certificates, Telnet/FTP on a real target and real firmware flashing still

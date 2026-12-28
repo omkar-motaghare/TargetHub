@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import SerialConsole from '../components/SerialConsole'
+import TerminalConsole from '../components/TerminalConsole'
 import Toast from '../components/Toast'
 import {
   closeSession,
@@ -204,8 +205,11 @@ function DeployPanel({ sessionId, log }: { sessionId: string; log: (line: LogLin
 
   return (
     <section className="card">
-      <h3 style={{ marginTop: 0 }}>Deploy firmware</h3>
-      <p className="muted small">The Agent downloads the firmware, verifies its SHA-256 and runs the flash command configured on the Agent host.</p>
+      <h3 style={{ marginTop: 0 }}>Deploy project artifact</h3>
+      <p className="muted small">
+        The Agent downloads the file, verifies its SHA-256 and runs the project-specific update command
+        configured on the Agent host. That command may flash, FTP/SCP copy, replace a kernel image or reboot.
+      </p>
       <div className="chip-row" role="group" aria-label="firmware source">
         <button type="button" className={`chip ${mode === 'upload' ? 'active' : ''}`} onClick={() => setMode('upload')}>Upload a file</button>
         <button type="button" className={`chip ${mode === 'url' ? 'active' : ''}`} onClick={() => setMode('url')}>Use a URL</button>
@@ -355,10 +359,13 @@ export default function SessionWorkspace() {
       )}
 
       {active && kind === 'serial' && <SerialConsole sessionId={session.id} onEnded={onConsoleEnded} />}
+      {active && (kind === 'ssh' || kind === 'telnet') && (
+        <TerminalConsole sessionId={session.id} protocol={kind} onEnded={onConsoleEnded} />
+      )}
       {active && (kind === 'power' || kind === 'reset') && <PowerPanel sessionId={session.id} operations={operations} log={addLog} />}
       {active && kind === 'deploy' && <DeployPanel sessionId={session.id} log={addLog} />}
       {active && kind === 'tunnel' && <TunnelPanel sessionId={session.id} />}
-      {active && !['serial', 'power', 'reset', 'deploy', 'tunnel'].includes(kind) && (
+      {active && !['serial', 'power', 'reset', 'deploy', 'tunnel', 'ssh', 'telnet'].includes(kind) && (
         <section className="card">
           <h3 style={{ marginTop: 0 }}>Operations</h3>
           <div className="toolbar">

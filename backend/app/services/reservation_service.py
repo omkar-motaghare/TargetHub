@@ -9,7 +9,7 @@ from app.repositories.reservation_repository import ReservationRepository
 from app.repositories.session_repository import SessionRepository
 from app.repositories.target_repository import TargetRepository
 from app.services.lab_settings import ReservationPolicy
-from app.services.team_service import can_use_target, ensure_can_use
+from app.services.team_service import ensure_can_use
 
 # Clock skew tolerated for "start now" requests from clients.
 START_SKEW = timedelta(minutes=5)
@@ -133,44 +133,6 @@ class ReservationService:
             created,
         )
         return created
-
-    def reserve_any(
-        self,
-        tag: str,
-        user_id: str,
-        duration_minutes: int,
-        starts_at: datetime | None = None,
-        note: str | None = None,
-        privileged: bool = False,
-    ):
-        """Reserve the first free target carrying ``tag`` for the requested window."""
-        now = datetime.now(UTC)
-        starts_at = (starts_at or now).astimezone(UTC)
-        ends_at = starts_at + timedelta(minutes=duration_minutes)
-        candidates = [
-            target
-            for target in self.target_repository.list(tag=tag)
-            if target.enabled
-            and target.status == "available"
-            and (privileged or can_use_target(self.repository.db, target.id, user_id))
-        ]
-        if not candidates:
-            raise ResourceNotFound("Available target with tag", tag)
-        # Prefer the least recently reserved board to spread wear and usage.
-        def last_used(target) -> datetime:
-            value = self.repository.last_used_at(target.id)
-            return _as_utc(value) if value else datetime.min.replace(tzinfo=UTC)
-
-        candidates.sort(key=last_used)
-        last_error: ConflictResource | None = None
-        for target in candidates:
-            try:
-                return self.create_reservation(target.id, user_id, starts_at, ends_at, note, privileged)
-            except ConflictResource as exc:
-                last_error = exc
-                if "per user" in str(exc) or "policy" in str(exc) or "past" in str(exc) or "ahead" in str(exc):
-                    raise
-        raise ConflictResource(f"All targets tagged '{tag}' are busy for that window") from last_error
 
     # ------------------------------------------------------------------ change
 

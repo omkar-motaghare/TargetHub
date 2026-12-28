@@ -15,7 +15,9 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Other machines on the trusted LAN can open `http://<server-ip>:5051/app`.
 - [ ] `.env` ACL/mode prevents ordinary users from reading secrets.
 - [x] 0.1.0 PostgreSQL backup restores into an isolated 0.2.0 database with all 3 users preserved;
-      migration and readiness checks pass. The latest production migration is `20261130_01`.
+      migration and readiness checks pass. The latest browser-terminal migration is `20261228_01`.
+- [x] Existing `targethub02` Linux source stack backed up, rebuilt and migrated to `20261228_01`;
+      database readiness and the live terminal WebSocket authentication path passed.
 
 ## B. Windows agent
 
@@ -40,7 +42,7 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Full buffering, reconnect, paste and special-key behavior is field verified.
 - [x] Session/reservation end releases the serial port for an independent reopen.
 - [x] CLI SSH tunnel completes an authenticated command through Agent → Pi port 22.
-- [ ] Relay power operation is verified with correct polarity.
+- [ ] DD power operation is verified against the live endpoint.
 - [ ] Real flashing command succeeds and wrong checksum is rejected before flashing.
 
 ## D. RP2040-Zero target
@@ -57,7 +59,15 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] BBB receives an IP and SSH is reachable from the gateway agent.
 - [ ] Reservation-only target can be booked without an agent capability.
 - [ ] Session-bound SSH tunnel works for the reservation owner.
-- [ ] SFTP/SCP works through the same SSH tunnel.
+- [ ] Browser SSH works with password and encrypted private key while the configured host-key pin matches.
+- [ ] Browser SSH rejects a wrong pin; no trust-all override exists.
+- [ ] Browser Telnet renders target login and performs PTY/NAWS resize.
+- [ ] Short network loss resumes without replaying credentials; after grace, SSH requires re-entry.
+- [ ] A stale resume/close/read/write/resize cannot affect a newer browser connection generation.
+- [ ] Explicit session close, release, expiry and Agent restart close or isolate the old terminal.
+- [ ] Browser terminal has no transcript, download, FTP, SFTP or SCP path.
+- [ ] Explicit close, release and expiry remove the Agent-side terminal channel.
+- [ ] Secret/output sentinel strings are absent from operation status, DB payloads, audit and logs.
 - [ ] Non-owner cannot open the tunnel.
 - [ ] Releasing/expiring reservation closes the tunnel.
 - [ ] Direct-IP bypass limitations are documented; network isolation is used for true enforcement.
@@ -77,9 +87,10 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Reserve now/later, extend and release.
 - [ ] Concurrent reserve attempt produces exactly one winner.
 - [ ] Waitlist handover and notification work.
-- [ ] Reserve-by-tag works.
 - [ ] Maintenance/retired states block reservation with a visible reason.
 - [ ] Team-restricted target is available only to the team.
+- [ ] Browser reaches an Agent-host HTTP tunnel through its local forwarded port.
+- [ ] FTP control/data transfer works, or is explicitly replaced by SFTP until protocol-aware passive ports exist.
 - [ ] Target tiles show metadata, capabilities, current/next reservation and correct actions.
 - [ ] Calendar uses expected local time.
 
@@ -94,8 +105,10 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Run 10+ browsing users and 3+ concurrent consoles without unacceptable degradation.
 - [x] Resolve Gunicorn runtime/control-path permission warning.
 - [ ] Publish approved internal amd64/arm64 image and release notes.
-- [x] Backend 334 tests, frontend 53 tests, SDK 29 tests, extension 18 tests, lint, builds, wheel/VSIX and
-      live Agent E2E pass at the candidate checkout.
+- [x] Backend 399 tests, frontend 83 tests, SDK 29 tests, extension 18 tests, production frontend build,
+      Ruff, migration and diff checks
+      pass at the candidate checkout. SDK, extension and real Agent/browser terminal qualification remain
+      release/manual gates as documented.
 
 ## Findings
 

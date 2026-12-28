@@ -69,8 +69,7 @@ to set a password you choose). These actions are audited as `manage.*`.
 
 **Admin → Targets** manages the inventory.
 
-- **Name**, **lab**, description, **tags** (lowercase words such as `stm32`, `rack-2`, `nightly`; users filter
-  and *reserve any* by tag).
+- **Name**, **lab**, description and physical inventory fields.
 - **Status**: *available*, *maintenance* (with a reason shown to users, no new reservations) or *retired*.
   Changing the status notifies webhooks (`target.status`).
 - **Force release** ends someone's reservation (they are notified, the waitlist advances). Use it for
@@ -82,37 +81,21 @@ A target has one or more capabilities. Each is backed by one of these:
 
 | Backend | Where it runs | Use for |
 | --- | --- | --- |
-| **Agent hardware** | On an agent host | Serial consoles (USB-serial, COM ports), GPIO relays, deploy/flash commands, SSH/Telnet/GDB tunnels. Pick the agent and one of the resources it reported. |
+| **Agent hardware** | On an agent host | Serial consoles (USB-serial, COM ports), project-specific deploy/update commands, SSH/Telnet/HTTP/GDB tunnels. Pick the agent and one of the resources it reported. |
 | **DD power system (server)** | On the TargetHub server | DD relay endpoints. No agent needed. See [DD power](../power/dd-power.md). |
-| **HTTP power controller (server)** | On the TargetHub server | Any PDU/relay with the simple REST contract below. |
 | **HTTP bridge (server, JSON config)** | On the TargetHub server | Deploy, debugger and network bridges that implement TargetHub's REST contract. |
 | **Simulated (demo only)** | Server | Demos and training. Refused unless `ALLOW_SIMULATED_PROVIDERS=true`. |
 
-Agent-backed capabilities only reference a resource. The actual device path, GPIO line or flashing
+Agent-backed capabilities only reference a resource. The actual device path, destination or update
 command lives in the agent's local configuration, so a compromised server cannot make an agent open
 arbitrary devices or run arbitrary commands.
 
-Only the **SSH / Telnet / GDB tunnel** capability provides end-to-end TCP forwarding. The capability
-types **SSH**, **Telnet**, **FTP** and **Network** select server-side network provider families and
-their controller/configuration contracts; they are not Agent tunnel resources.
-
-#### HTTP power controller contract
-
-```text
-GET  {controller_url}/v1/outlets/{outlet_id}/status   -> {"power": "on"|"off"} or {"is_on": true}
-POST {controller_url}/v1/outlets/{outlet_id}/on|off|reset|cycle
-```
-
-```json
-{"driver": "http", "controller_url": "https://pdu.lab.local", "outlet_id": "7",
- "auth_type": "bearer", "bearer_token_env": "TARGETHUB_PDU_TOKEN",
- "timeout_seconds": 3, "cycle_delay_seconds": 2, "supports_cycle_command": false}
-```
-
-`auth_type` is `none`, `bearer` (`bearer_token_env`) or `basic` (`basic_username_env`,
-`basic_password_env`). **Test connection** in the editor reads the outlet status from the server without
-switching anything. As with DD, these name **environment variables** on the server, so secrets never
-enter the database. Add them to `.env` and run `docker compose up -d`.
+Only the **SSH / Telnet / HTTP / GDB tunnel** capability provides end-to-end TCP forwarding. It can
+carry one fixed TCP service configured on the Agent; the Hub never chooses the destination host or port.
+Raw forwarding remains separate from browser SSH/Telnet. Map browser SSH and Telnet capabilities to a
+`tunnel` resource with matching protocol. SSH additionally requires a valid `SHA256:<base64>` pin.
+Never clear a mismatch to restore access; rotate the pin only after verifying the key out of band.
+Deploy the Hub migration and matching Agent runtime before enabling a browser terminal on that Agent.
 
 ## Agents
 
@@ -124,12 +107,24 @@ platform, agent version and discovered resources.
 - **Disable** stops an agent from receiving work; **Revoke credential** forces re-enrollment (use it if a
   host is lost or compromised). A disabled or revoked agent name can be re-enrolled.
 - Offline and back-online transitions are announced to webhooks (`agent.offline`, `agent.online`).
+- **Managed configuration** is an expandable structured editor per Agent. Choose a direct TCP, SSH or Telnet tunnel
+  or a deploy/tunnel profile already reported by that Agent, then save a new immutable version. There is
+  no JSON, command or secret input. SSH requires a host-key fingerprint; local profiles supply protocol
+  and pin policy on the Agent. Serial and power are intentionally unavailable.
+- For a browser terminal, map the published SSH/Telnet resource to a target capability and use the
+  session page to connect. The old raw `tunnel` capability remains a separate CLI/GDB workflow.
+- Desired/apply versions and `pending`, `applied`, `failed` or `rolled_back` status are shown with
+  timestamp and sanitized message. If another admin publishes first, the editor reloads the current
+  expected version and keeps the draft for review.
+- A failed or rolled-back revision stays in history. Correct the local allowlist or publish a corrected
+  newer revision; do not modify/delete history. Publish an empty resource list to return to local-only
+  resources without deleting the audit trail.
 
 ## Teams
 
 **Admin → Teams** groups users and can reserve boards for a team. A board that belongs to no team is open to
 everyone, as before. Once a board is assigned to one or more teams, only members of at least one of those
-teams can reserve it, reserve it by tag or join its waitlist; everyone else sees the board (with its teams) and
+teams can reserve it or join its waitlist; everyone else sees the board (with its teams) and
 gets a clear message. Admins can always reserve any board. Deleting a team opens its boards again.
 Existing reservations are never cancelled when membership changes. **Reports** include hours per team
 (a user in several teams counts in each). API: `/api/v1/teams`; CLI: `targethub teams`.
@@ -179,11 +174,11 @@ Automated health checks (`healthcheck` user) are not counted as usage.
 
 ```bash
 targethub report --days 30                  # JSON summary
-targethub report --days 30 --csv targets    # also: tags, users, idle, waitlist
+targethub report --days 30 --csv targets    # also: users, teams, idle, waitlist
 ```
 
 The API is `GET /api/v1/reports/usage?from=<iso>&to=<iso>` (default: the last 30 days, at most 366 days) and
-`GET /api/v1/reports/usage.csv?kind=targets|tags|users|idle|waitlist`. CSV cells that start with `=`, `+`, `-` or
+`GET /api/v1/reports/usage.csv?kind=targets|users|teams|idle|waitlist`. CSV cells that start with `=`, `+`, `-` or
 `@` are prefixed with `'` so that spreadsheets do not run user-supplied text as formulas.
 
 ## Firmware artifacts

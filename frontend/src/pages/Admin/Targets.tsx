@@ -28,7 +28,7 @@ import type {
 import { capabilityModeLabel, errorMessage, prettyTime, targetState } from '../../utils/ui'
 
 /** Where a capability executes. */
-type Backend = 'agent' | 'dd' | 'http' | 'simulated' | 'custom'
+type Backend = 'agent' | 'dd' | 'simulated' | 'custom'
 
 type EditableCapability = {
   id?: string
@@ -54,7 +54,6 @@ type TargetForm = {
   serial_number: string
   lab_name: string
   location: string
-  tags: string
   status: Target['status']
   status_reason: string
   enabled: boolean
@@ -65,62 +64,58 @@ const CAPABILITY_TYPES: { value: CapabilityType; label: string }[] = [
   { value: 'serial', label: 'Serial console' },
   { value: 'power', label: 'Power' },
   { value: 'reset', label: 'Reset' },
-  { value: 'deploy', label: 'Firmware deploy' },
-  { value: 'tunnel', label: 'SSH / Telnet / GDB tunnel' },
-  { value: 'jlink', label: 'Debugger (J-Link bridge)' },
-  { value: 'network', label: 'Network bridge' },
-  { value: 'ssh', label: 'SSH (network provider family)' },
-  { value: 'telnet', label: 'Telnet (network provider family)' },
-  { value: 'ftp', label: 'FTP bridge' },
+  { value: 'deploy', label: 'Project update command' },
+  { value: 'ssh', label: 'Browser SSH terminal' },
+  { value: 'telnet', label: 'Browser Telnet terminal' },
+  { value: 'tunnel', label: 'SSH / Telnet / HTTP / GDB raw tunnel' },
 ]
 
 export function capabilityGuidance(type: CapabilityType): string | null {
   if (type === 'tunnel') {
-    return 'Agent TCP forwarding for SSH, Telnet and GDB. The destination is configured on the Agent.'
+    return 'Agent raw TCP forwarding for one fixed SSH, Telnet, HTTP or GDB service. Browser SSH/Telnet use separate capabilities.'
   }
   if (type === 'ssh' || type === 'telnet') {
-    return 'This is a server-side network provider capability. Use type Tunnel for SSH or Telnet port forwarding.'
+    return `Agent-local browser ${type.toUpperCase()} terminal. Map it to a tunnel resource with matching protocol and a fixed destination.`
+  }
+  if (type === 'deploy') {
+    return 'The Agent downloads a checksum-verified artifact and runs a project-specific local command for FTP, flashing, kernel image copy or reboot.'
   }
   return null
 }
 
 const BACKENDS: Record<CapabilityType, Backend[]> = {
   serial: ['agent', 'simulated'],
-  power: ['agent', 'dd', 'http', 'custom', 'simulated'],
-  reset: ['agent', 'dd', 'http', 'custom', 'simulated'],
+  power: ['dd', 'simulated'],
+  reset: ['dd', 'simulated'],
   deploy: ['agent', 'custom', 'simulated'],
   tunnel: ['agent'],
   jlink: ['custom', 'simulated'],
   network: ['custom', 'simulated'],
-  ssh: ['custom', 'simulated'],
-  telnet: ['custom', 'simulated'],
+  ssh: ['agent', 'custom', 'simulated'],
+  telnet: ['agent', 'custom', 'simulated'],
   ftp: ['custom', 'simulated'],
 }
 
 const BACKEND_LABELS: Record<Backend, string> = {
   agent: 'Agent hardware',
   dd: 'DD power system (server)',
-  http: 'HTTP power controller (server)',
   simulated: 'Simulated (demo only)',
   custom: 'Custom driver / HTTP bridge (server, JSON config)',
 }
 
 const RESOURCE_TYPES: Record<string, string[]> = {
   serial: ['serial'],
-  power: ['power'],
-  reset: ['power', 'reset'],
   deploy: ['deploy'],
   tunnel: ['tunnel'],
+  ssh: ['tunnel'],
+  telnet: ['tunnel'],
 }
 
 function inferBackend(capability: TargetCapability): Backend {
   const config = capability.provider_config || {}
   if (capability.agent_id && capability.resource_id) return 'agent'
   if (config.driver === 'dd') return 'dd'
-  if (config.driver === 'http' || config.mode === 'real') {
-    return capability.capability_type === 'power' || capability.capability_type === 'reset' ? 'http' : 'custom'
-  }
-  if (config.driver && !['dd', 'http', 'simulated'].includes(String(config.driver))) return 'custom'
+  if (config.driver && !['dd', 'simulated'].includes(String(config.driver))) return 'custom'
   if (config.driver === 'simulated' || config.mode === 'simulated' || Object.keys(config).length === 0) return 'simulated'
   return 'custom'
 }
@@ -158,7 +153,7 @@ function toEditable(capability: TargetCapability): EditableCapability {
 function blankForm(): TargetForm {
   return {
     name: '', description: '', vendor: '', board_model: '', serial_number: '', lab_name: '', location: '',
-    tags: '', status: 'available', status_reason: '', enabled: true, capabilities: [],
+    status: 'available', status_reason: '', enabled: true, capabilities: [],
   }
 }
 
@@ -223,7 +218,7 @@ function CapabilityEditor({
   const setConfig = (key: string, value: unknown) => onChange({ config: { ...row.config, [key]: value } })
   const text = (key: string) => String(row.config[key] ?? '')
   const [check, setCheck] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false })
-  const canCheck = row.backend === 'dd' || row.backend === 'http'
+  const canCheck = row.backend === 'dd'
 
   async function testConnection(): Promise<void> {
     setCheck({ busy: true })
@@ -293,7 +288,7 @@ function CapabilityEditor({
             <input className="input" placeholder="http://dd-server:5003" value={text('base_url')} onChange={(e) => setConfig('base_url', e.target.value)} />
           </Field>
           <Field label="Hub MAC">
-            <input className="input mono" placeholder="AA:BB:CC:DD:EE:FF" value={text('hub_mac')} onChange={(e) => setConfig('hub_mac', e.target.value)} />
+            <input className="input mono" placeholder="441D64C0B6B4" value={text('hub_mac')} onChange={(e) => setConfig('hub_mac', e.target.value)} />
           </Field>
           <Field label="Node ID">
             <input className="input" type="number" min={0} value={text('node_id')} onChange={(e) => setConfig('node_id', e.target.value)} />
@@ -316,39 +311,6 @@ function CapabilityEditor({
           <Field label="Confirm timeout (s)">
             <input className="input" type="number" min={0} value={text('confirm_timeout_seconds')} onChange={(e) => setConfig('confirm_timeout_seconds', e.target.value)} />
           </Field>
-        </>
-      )}
-
-      {row.backend === 'http' && (
-        <>
-          <Field label="Controller URL" wide>
-            <input className="input" placeholder="https://pdu.lab.local" value={text('controller_url')} onChange={(e) => setConfig('controller_url', e.target.value)} />
-          </Field>
-          <Field label="Outlet ID">
-            <input className="input" value={text('outlet_id')} onChange={(e) => setConfig('outlet_id', e.target.value)} />
-          </Field>
-          <Field label="Auth">
-            <select className="select" value={text('auth_type') || 'none'} onChange={(e) => setConfig('auth_type', e.target.value)}>
-              <option value="none">None</option>
-              <option value="bearer">Bearer token (env var)</option>
-              <option value="basic">Basic auth (env vars)</option>
-            </select>
-          </Field>
-          {row.config.auth_type === 'bearer' && (
-            <Field label="Token env var">
-              <input className="input mono" value={text('bearer_token_env')} onChange={(e) => setConfig('bearer_token_env', e.target.value)} />
-            </Field>
-          )}
-          {row.config.auth_type === 'basic' && (
-            <>
-              <Field label="Username env var">
-                <input className="input mono" value={text('basic_username_env')} onChange={(e) => setConfig('basic_username_env', e.target.value)} />
-              </Field>
-              <Field label="Password env var">
-                <input className="input mono" value={text('basic_password_env')} onChange={(e) => setConfig('basic_password_env', e.target.value)} />
-              </Field>
-            </>
-          )}
         </>
       )}
 
@@ -428,7 +390,6 @@ export default function AdminTargets() {
       serial_number: target.serial_number || '',
       lab_name: target.lab_name || '',
       location: target.location || '',
-      tags: (target.tags || []).join(', '),
       status: target.status,
       status_reason: target.status_reason || '',
       enabled: target.enabled,
@@ -467,7 +428,6 @@ export default function AdminTargets() {
         serial_number: form.serial_number.trim() || null,
         lab_name: form.lab_name.trim() || null,
         location: form.location.trim() || null,
-        tags: form.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
         status: form.status,
         status_reason: form.status === 'available' ? null : form.status_reason.trim() || null,
         enabled: form.enabled,
@@ -544,7 +504,6 @@ export default function AdminTargets() {
           <Field label="Serial number"><input className="input" value={form.serial_number} onChange={(e) => setField('serial_number', e.target.value)} /></Field>
           <Field label="Lab"><input className="input" value={form.lab_name} onChange={(e) => setField('lab_name', e.target.value)} /></Field>
           <Field label="Location"><input className="input" value={form.location} onChange={(e) => setField('location', e.target.value)} placeholder="Rack 2, shelf 3" /></Field>
-          <Field label="Tags (comma separated)"><input className="input" value={form.tags} onChange={(e) => setField('tags', e.target.value)} placeholder="stm32-nucleo, lab-a" /></Field>
           <Field label="Status">
             <select className="select" value={form.status} onChange={(e) => setField('status', e.target.value as Target['status'])}>
               <option value="available">Available</option>
@@ -566,12 +525,12 @@ export default function AdminTargets() {
             <div className="toolbar">
               <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('serial')] }))}>+ Serial</button>
               <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('power')] }))}>+ Power</button>
-              <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('deploy')] }))}>+ Deploy</button>
+              <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('deploy')] }))}>+ Update</button>
               <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('tunnel')] }))}>+ Tunnel</button>
             </div>
           </div>
           {form.capabilities.length === 0 && (
-            <p className="muted">No capabilities: users can still reserve the board (booking only). Add a serial console, power control or firmware deploy.</p>
+            <p className="muted">No capabilities: users can still reserve the board (booking only). Add a serial console, DD power, project update or TCP tunnel.</p>
           )}
           <div className="capability-grid">
             {form.capabilities.map((row, index) => (
@@ -604,7 +563,6 @@ export default function AdminTargets() {
                   <StateBadge state={targetState(target)} />
                 </div>
                 <div className="chip-row">
-                  {(target.tags || []).map((tag) => <span key={tag} className="chip tag">#{tag}</span>)}
                   {(target.capabilities || []).map((capability) => (
                     <span key={capability.id} className={`inline-note ${capability.mode === 'simulated' ? 'warn' : ''}`}>
                       {capability.name}: {capabilityModeLabel(capability)}

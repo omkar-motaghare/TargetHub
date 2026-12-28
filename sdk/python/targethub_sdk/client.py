@@ -122,8 +122,8 @@ class TargetHubClient:
 
     # ------------------------------------------------------------------ targets
 
-    def list_targets(self, tag: str | None = None) -> list[dict[str, Any]]:
-        return self._request("GET", "/targets", params={"tag": tag} if tag else None)
+    def list_targets(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/targets")
 
     def get_target(self, target_id: str) -> dict[str, Any]:
         return self._request("GET", f"/targets/{target_id}")
@@ -167,11 +167,6 @@ class TargetHubClient:
             self.find_target(target)["id"], _iso(now), _iso(now + timedelta(minutes=minutes)), note
         )
 
-    def reserve_any(self, tag: str, minutes: int = 60, note: str | None = None) -> dict[str, Any]:
-        return self._request(
-            "POST", "/reservations/any", json={"tag": tag, "duration_minutes": minutes, "note": note}
-        )
-
     def extend_reservation(self, reservation_id: str, minutes: int) -> dict[str, Any]:
         return self._request("POST", f"/reservations/{reservation_id}/extend", json={"extend_minutes": minutes})
 
@@ -181,12 +176,12 @@ class TargetHubClient:
     # ------------------------------------------------------------------ waitlist
 
     def join_waitlist(
-        self, *, target_id: str | None = None, tag: str | None = None, minutes: int = 60, note: str | None = None
+        self, *, target_id: str, minutes: int = 60, note: str | None = None
     ) -> dict[str, Any]:
         return self._request(
             "POST",
             "/waitlist",
-            json={"target_id": target_id, "tag": tag, "duration_minutes": minutes, "note": note},
+            json={"target_id": target_id, "duration_minutes": minutes, "note": note},
         )
 
     def list_waitlist(self) -> list[dict[str, Any]]:
@@ -201,8 +196,7 @@ class TargetHubClient:
     def wait_for_reservation(
         self,
         *,
-        target_id: str | None = None,
-        tag: str | None = None,
+        target_id: str,
         minutes: int = 60,
         timeout: float = 3600,
         poll: float = 5,
@@ -210,9 +204,9 @@ class TargetHubClient:
     ) -> dict[str, Any]:
         """Join the waitlist and block until a reservation is granted (or raise on timeout).
 
-        Handy in CI: ``wait_for_reservation(tag="stm32-nucleo", minutes=30)``.
+        Handy in CI: ``wait_for_reservation(target_id="...", minutes=30)``.
         """
-        entry = self.join_waitlist(target_id=target_id, tag=tag, minutes=minutes, note=note)
+        entry = self.join_waitlist(target_id=target_id, minutes=minutes, note=note)
         deadline = time.monotonic() + timeout
         try:
             while True:

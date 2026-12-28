@@ -1,4 +1,4 @@
-"""Usage reports: utilisation per board and tag, idle reservations, per-user hours and waitlist times."""
+"""Usage reports: utilisation, idle reservations, per-user hours and waitlist times."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ NOW = datetime.now(UTC).replace(microsecond=0)
 START = NOW - timedelta(days=10)
 
 
-def _target(client, admin, name, tags=()):
-    response = client.post("/api/v1/targets", json={"name": name, "tags": list(tags)}, headers=auth(admin))
+def _target(client, admin, name):
+    response = client.post("/api/v1/targets", json={"name": name}, headers=auth(admin))
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -48,8 +48,8 @@ def _seed(client, session_local):
     admin = bootstrap(client)
     create_user(client, admin, "alice")
     create_user(client, admin, "bob")
-    b1 = _target(client, admin, "B1", ["stm32", "rack-1"])
-    b2 = _target(client, admin, "B2", ["stm32"])
+    b1 = _target(client, admin, "B1")
+    b2 = _target(client, admin, "B2")
     b3 = _target(client, admin, "B3-unused")
     with session_local() as db:
         _reservation(db, b1["id"], "alice", 100, 10, with_session=True)           # 10 h used
@@ -80,10 +80,6 @@ def test_utilisation_idle_and_per_user_hours(tmp_path, monkeypatch):
         assert b2["booked_hours"] == 4.0 and b2["reservations"] == 1  # health check not counted
         b3 = _by_name(targets, "name", "B3-unused")
         assert b3["reservations"] == 0 and b3["utilisation_percent"] == 0.0
-
-        stm = _by_name(body["tags"], "tag", "stm32")
-        assert stm["targets"] == 2 and stm["booked_hours"] == 16.0
-        assert stm["utilisation_percent"] == round(16 / (240 * 2) * 100, 1)
 
         users = {row["user_id"]: row for row in body["users"]}
         assert users["alice"]["booked_hours"] == 14.0 and users["alice"]["idle_hours"] == 0.0
@@ -120,7 +116,7 @@ def test_waitlist_summary_and_csv_exports(tmp_path, monkeypatch):
             db.add_all([
                 WaitlistEntry(user_id="alice", target_id=b1["id"], duration_minutes=30, status="fulfilled",
                               created_at=created, fulfilled_at=created + timedelta(minutes=30)),
-                WaitlistEntry(user_id="bob", tag="stm32", duration_minutes=30, status="fulfilled",
+                WaitlistEntry(user_id="bob", target_id=b1["id"], duration_minutes=30, status="fulfilled",
                               created_at=created, fulfilled_at=created + timedelta(minutes=90)),
                 WaitlistEntry(user_id="alice", target_id=b1["id"], duration_minutes=30, status="expired", created_at=created),
             ])
@@ -138,7 +134,7 @@ def test_waitlist_summary_and_csv_exports(tmp_path, monkeypatch):
 
         targets_csv = client.get("/api/v1/reports/usage.csv", params=params, headers=auth(admin))
         parsed = {row["name"]: row for row in csv.DictReader(io.StringIO(targets_csv.text))}
-        assert parsed["B1"]["booked_hours"] == "12.0" and parsed["B1"]["tags"] == "stm32;rack-1"
+        assert parsed["B1"]["booked_hours"] == "12.0"
 
 
 def test_csv_neutralises_spreadsheet_formulas(tmp_path, monkeypatch):

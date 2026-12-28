@@ -114,36 +114,18 @@ export default function AdminReports() {
           <Section title="Utilisation per target" kind="targets" days={days} onDownload={triggerDownload}>
             <div className="table-wrap">
               <table className="table" aria-label="utilisation per target">
-                <thead><tr><th>Target</th><th>Tags</th><th>Reservations</th><th>Booked</th><th>Utilisation</th><th>Held unused</th></tr></thead>
+                <thead><tr><th>Target</th><th>Reservations</th><th>Booked</th><th>Utilisation</th><th>Held unused</th></tr></thead>
                 <tbody>
                   {report.targets.map((row) => (
                     <tr key={row.target_id}>
                       <td>{row.name}</td>
-                      <td className="muted">{row.tags.join(', ') || '-'}</td>
                       <td>{row.reservations}</td>
                       <td>{row.booked_hours} h</td>
                       <td>{row.utilisation_percent}%</td>
                       <td>{row.idle_hours ? `${row.idle_hours} h (${row.idle_reservations})` : '-'}</td>
                     </tr>
                   ))}
-                  {report.targets.length === 0 && <tr><td colSpan={6} className="muted">No targets.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </Section>
-
-          <Section title="Utilisation per tag" kind="tags" days={days} onDownload={triggerDownload}>
-            <div className="table-wrap">
-              <table className="table" aria-label="utilisation per tag">
-                <thead><tr><th>Tag</th><th>Targets</th><th>Reservations</th><th>Booked</th><th>Utilisation</th></tr></thead>
-                <tbody>
-                  {report.tags.map((row) => (
-                    <tr key={row.tag}>
-                      <td>{row.tag}</td><td>{row.targets}</td><td>{row.reservations}</td>
-                      <td>{row.booked_hours} h</td><td>{row.utilisation_percent}%</td>
-                    </tr>
-                  ))}
-                  {report.tags.length === 0 && <tr><td colSpan={5} className="muted">No tagged targets.</td></tr>}
+                  {report.targets.length === 0 && <tr><td colSpan={5} className="muted">No targets.</td></tr>}
                 </tbody>
               </table>
             </div>

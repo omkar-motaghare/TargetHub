@@ -42,7 +42,7 @@ TargetHub sends the key as `X-API-Key`.
 | Field | Example | Notes |
 | --- | --- | --- |
 | DD server URL | `http://dd-server:5003` | As reachable **from the TargetHub server/container** |
-| Hub MAC | `AA:BB:CC:DD:EE:FF` | `:`/`-` separated or plain hex |
+| Hub MAC / Hub ID | `441D64C0B6B4` | The 12-digit value shown by DD. Colons/dashes are accepted and normalized. |
 | Node ID | `1` | |
 | Endpoint | `2` | Relay endpoint on that node |
 | API key env var (on the server) | `TARGETHUB_DD_API_KEY` | Name of the environment variable, not the key |
@@ -85,20 +85,38 @@ confirmed state, endpoint name and whether the node is connected.
 
 - With Docker, `localhost` inside the container is the container itself. Use the DD server's hostname or
   IP. For a DD server (or the mock) on the same Windows/macOS machine use `http://host.docker.internal:5003`.
-- If only a lab machine can reach DD, run DD through an agent on that machine instead (fallback, see
-  [agent guide](../agents/agent-guide.md#power-through-dd-from-an-agent-fallback)).
+- The TargetHub server must be able to reach DD. Agent-side or GPIO fallback power is intentionally not
+  supported; expose DD on a server-reachable internal address instead.
 
 ## Trying it without hardware
 
 `tools/simulators/dd_mock_server.py` implements the DD contract (including async confirmation, emergency
 lock and failures) and `tools/demo_lab.py` wires it to demo targets. See [Simulators](../development/simulators.md).
 
+## Node 23 / relays 6-10
+
+Create one Power capability for each physical relay. All five capabilities use the same DD server,
+hub MAC and node ID (`23`); only the endpoint differs (`6`, `7`, `8`, `9`, `10`). Assign each
+capability to the TargetHub target representing that board.
+
+This keeps power ownership tied to the board reservation instead of exposing a shared relay panel:
+
+```text
+Target A -> DD node 23 -> endpoint 6
+Target B -> DD node 23 -> endpoint 7
+Target C -> DD node 23 -> endpoint 8
+Target D -> DD node 23 -> endpoint 9
+Target E -> DD node 23 -> endpoint 10
+```
+
 ## Verification status
 
 The driver is tested against the repository mock's currently documented contract (control, status, 202
-semantics, 400/401/404/423/500, unconfirmed commands and cycle ordering). No authoritative external DD
-specification was available in this checkout, so the mock must **not** be treated as authoritative.
-It has not yet run against a real DD installation. Before production use, validate field names, status
-codes and confirmation semantics against the authoritative DD API specification, then run the DD section of the
-[manual verification checklist](../MANUAL_VERIFICATION_CHECKLIST.md) and report any mismatch in field
-names or status codes.
+semantics, 400/401/404/423/500, unconfirmed commands and cycle ordering). The supplied
+`endpoint_control_api.docx` matches the implemented request paths, response fields, state values,
+authentication header and asynchronous confirmation semantics. A focused automated test covers
+node 23 endpoints 6 through 10.
+
+The live DD URL, hub MAC, API key and endpoint-to-board mapping are deployment configuration and are
+not stored in source. Before production use, run the DD section of the
+[manual verification checklist](../MANUAL_VERIFICATION_CHECKLIST.md) against the real DD server.

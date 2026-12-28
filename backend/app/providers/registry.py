@@ -22,8 +22,8 @@ CAPABILITY_PROVIDERS: dict[str, str] = {
     "serial": "serial",
     "power": "power",
     "reset": "power",
-    "ssh": "network",
-    "telnet": "network",
+    "ssh": "terminal",
+    "telnet": "terminal",
     "ftp": "network",
     "network": "network",
     "jlink": "debugger",
@@ -33,8 +33,8 @@ CAPABILITY_PROVIDERS: dict[str, str] = {
 
 
 # Families an Agent can execute natively (hardware attached to the Agent host).
-AGENT_FAMILIES = {"serial", "power", "deploy", "tunnel"}
-POWER_DRIVERS = ("dd", "http", "simulated")
+AGENT_FAMILIES = {"serial", "deploy", "tunnel", "terminal"}
+POWER_DRIVERS = ("dd", "simulated")
 
 
 class SimulationDisabled(ValueError):
@@ -57,14 +57,12 @@ def power_driver(provider_config: dict[str, Any] | None) -> str | None:
     cfg = provider_config or {}
     driver = str(cfg.get("driver", "")).strip().lower()
     if driver:
-        if plugins.find("power", driver) is not None:
-            return driver
         if driver not in POWER_DRIVERS:
             raise ValueError(f"power driver must be one of: {', '.join(POWER_DRIVERS)}")
         return driver
     mode = str(cfg.get("mode", "")).strip().lower()
     if mode == "real":
-        return "http"
+        raise ValueError("generic HTTP power is no longer supported; configure driver 'dd'")
     if mode == "simulated":
         return "simulated"
     return None
@@ -76,10 +74,10 @@ def provider_mode(capability_type: str, provider_config: dict[str, Any] | None, 
     cfg = provider_config or {}
     if agent_backed and family in AGENT_FAMILIES:
         return "agent"
-    if plugins.find(capability_type, cfg.get("driver")) is not None:
-        return "plugin"
     if family == "power":
         return power_driver(cfg) or "unconfigured"
+    if plugins.find(capability_type, cfg.get("driver")) is not None:
+        return "plugin"
     if family == "serial":
         return "serial" if cfg.get("port") else "simulated"
     mode = str(cfg.get("mode", "")).strip().lower()
@@ -109,13 +107,13 @@ def _build_serial(provider_key: str, provider_config: dict[str, Any]) -> TargetP
 def _build_power(provider_key: str, provider_config: dict[str, Any]) -> TargetProvider:
     driver = power_driver(provider_config)
     if driver is None:
-        raise ValueError("Power capability has no driver configured (choose DD, HTTP or map it to an Agent relay)")
+        raise ValueError("Power capability has no driver configured; choose DD")
     if driver == "dd":
         return DDPowerProvider(provider_key, build_dd_config(provider_config))
     if driver == "simulated":
         _require_simulation("This power capability")
         return PowerProvider(build_power_provider_config(provider_key, {**provider_config, "mode": "simulated"}))
-    return PowerProvider(build_power_provider_config(provider_key, {**provider_config, "mode": "real"}))
+    raise ValueError("Power capability supports only the DD driver")
 
 
 def _require_real_or_simulation(family: str, provider_config: dict[str, Any]) -> None:
@@ -162,7 +160,7 @@ def validate_provider_config(
     cfg = provider_config or {}
     if agent_backed and family in AGENT_FAMILIES:
         return  # executed by the Agent with its local configuration
-    plugin = plugins.find(capability_type, cfg.get("driver"))
+    plugin = None if family == "power" else plugins.find(capability_type, cfg.get("driver"))
     if plugin is not None:
         plugin.plugin.validate(provider_key or capability_type, cfg)
         return
@@ -175,16 +173,15 @@ def validate_provider_config(
         driver = power_driver(cfg)
         if driver is None:
             raise ValueError(
-                "Power capability needs a driver: map it to an Agent relay, or set provider_config.driver "
-                "to 'dd' (DD power system) or 'http'"
+                "Power capability needs provider_config.driver set to 'dd'"
             )
         if driver == "dd":
             build_dd_config(cfg)
-        else:
+        elif driver == "simulated":
             build_power_provider_config(
-                provider_key or capability_type, {**cfg, "mode": "real" if driver == "http" else "simulated"}
+                provider_key or capability_type, {**cfg, "mode": "simulated"}
             )
-    if family == "network":
+    if family == "network" or family == "terminal":
         build_network_provider_config(provider_key or capability_type, capability_type, provider_config)
     if family == "debugger":
         build_debugger_provider_config(provider_key or capability_type, provider_config)
@@ -207,7 +204,7 @@ def build_provider(
     if family is None:
         raise ValueError(f"Unsupported capability type '{capability_type}'")
 
-    plugin = plugins.find(capability_type, provider_config.get("driver"))
+    plugin = None if family == "power" else plugins.find(capability_type, provider_config.get("driver"))
     if plugin is not None:
         plugin.plugin.validate(provider_key, provider_config)
         return plugins.build(plugin, provider_key, provider_config)
@@ -216,7 +213,7 @@ def build_provider(
         return _build_serial(provider_key, provider_config)
     if family == "power":
         return _build_power(provider_key, provider_config)
-    if family == "network":
+    if family == "network" or family == "terminal":
         return _build_network(capability_type, provider_key, provider_config)
     if family == "debugger":
         return _build_debugger(provider_key, provider_config)

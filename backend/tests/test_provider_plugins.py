@@ -9,7 +9,7 @@ import pytest
 
 from app.providers import plugins
 from app.providers.base import ProviderOperationResult, TargetProvider
-from tests.helpers import api_client, auth, bootstrap, create_user, open_session, reserve
+from tests.helpers import api_client, auth, bootstrap, create_user
 
 
 class SwitchProvider(TargetProvider):
@@ -63,28 +63,21 @@ def _power_target(client, admin, config):
     )
 
 
-def test_plugin_provides_a_power_driver_end_to_end(tmp_path, monkeypatch):
+def test_power_plugins_are_rejected_in_favour_of_dd(tmp_path, monkeypatch):
     plugins.register(SwitchPlugin())
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)
-        alice = create_user(client, admin, "alice")
         created = _power_target(client, admin, {"driver": "fakeswitch", "host": "10.0.0.7"})
-        assert created.status_code == 201, created.text
-        assert created.json()["capabilities"][0]["mode"] == "plugin"
-        reservation = reserve(client, alice, created.json()["id"])
-        session = open_session(client, alice, reservation["id"], "power")
-        url = f"/api/v1/sessions/{session['id']}/execute"
-        assert client.post(url, json={"operation": "on", "params": {}}, headers=auth(alice)).json()["data"]["state"] == "on"
-        status = client.post(url, json={"operation": "status", "params": {}}, headers=auth(alice)).json()
-        assert status["message"] == "switch is on"
+        assert created.status_code in (409, 422)
+        assert "power driver must be one of" in created.text
 
 
-def test_plugin_validation_errors_reach_the_admin(tmp_path, monkeypatch):
+def test_non_dd_power_drivers_are_rejected(tmp_path, monkeypatch):
     plugins.register(SwitchPlugin())
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)
         response = _power_target(client, admin, {"driver": "fakeswitch"})
-        assert response.status_code in (409, 422) and "needs 'host'" in response.text
+        assert response.status_code in (409, 422)
         unknown = _power_target(client, admin, {"driver": "nonexistent", "host": "x"})
         assert unknown.status_code in (409, 422)
 

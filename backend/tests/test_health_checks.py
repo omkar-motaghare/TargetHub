@@ -23,25 +23,18 @@ from tests.helpers import (
 )
 
 SERIAL = {"resource_key": "sim://uart0", "resource_type": "serial", "display_name": "uart0", "metadata": {"simulated": True}}
-POWER = {"resource_key": "power:relay1", "resource_type": "power", "display_name": "relay", "metadata": {}}
 BANNER = "U-Boot 2026.01\nlogin: "
 
 
 class Board:
-    """What the fake agent plays: silent until powered, then prints the banner (unless broken)."""
+    """What the fake serial agent returns after the server-side power operation."""
 
     def __init__(self, works: bool = True):
         self.works = works
-        self.powered = False
-
     def __call__(self, operation: dict) -> dict:
         name = operation["operation"]
-        if name in {"cycle", "reset", "on"}:
-            self.powered = True
-            return {"success": True, "message": f"{name} done", "data": {"state": "on"}}
         if name == "read":
-            text = BANNER if (self.powered and self.works) else ""
-            self.powered = self.powered and not self.works
+            text = BANNER if self.works else ""
             return {"success": True, "message": "ok", "data": {"data_text": text, "bytes_read": len(text)}}
         return {"success": True, "message": f"{name} ok", "data": {}}
 
@@ -49,8 +42,10 @@ class Board:
 def _lab(client, with_serial=True):
     admin = bootstrap(client)
     agent_id, credential = enroll_agent(client, admin)
-    ids = heartbeat(client, agent_id, credential, [SERIAL, POWER])
-    capabilities = [{"name": "Relay", "capability_type": "power", "agent_id": agent_id, "resource_id": ids["power:relay1"]}]
+    ids = heartbeat(client, agent_id, credential, [SERIAL])
+    capabilities = [
+        {"name": "DD power", "capability_type": "power", "provider_config": {"driver": "simulated"}}
+    ]
     if with_serial:
         capabilities.append(
             {"name": "Console", "capability_type": "serial", "agent_id": agent_id, "resource_id": ids["sim://uart0"]}
@@ -102,7 +97,7 @@ def test_passing_check_releases_board_and_records_result(tmp_path, monkeypatch):
         with FakeAgent(client, agent_id, credential, Board(works=True)) as agent:
             result = _run(client, admin, target["id"])
         assert result["status"] == "passed", result
-        assert {op["operation"] for op in agent.seen} >= {"open", "read", "cycle"}
+        assert {op["operation"] for op in agent.seen} >= {"open", "read"}
 
         with session_local() as db:
             reservations = db.scalars(select(Reservation).where(Reservation.target_id == target["id"])).all()
@@ -173,12 +168,12 @@ def test_check_is_skipped_not_failed_when_board_is_in_use_or_incomplete(tmp_path
 
 def _lab_without_serial(client, admin):
     agent_id, credential = enroll_agent(client, admin, name="agent-2")
-    ids = heartbeat(client, agent_id, credential, [POWER])
+    heartbeat(client, agent_id, credential, [])
     target = agent_target(
         client,
         admin,
         "BOARD-NOSERIAL",
-        [{"name": "Relay", "capability_type": "power", "agent_id": agent_id, "resource_id": ids["power:relay1"]}],
+        [{"name": "DD power", "capability_type": "power", "provider_config": {"driver": "simulated"}}],
     )
     return admin, agent_id, credential, target
 

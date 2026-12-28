@@ -57,13 +57,14 @@ class ReservationRepository:
         return self.db.scalar(select(func.max(Reservation.ends_at)).where(Reservation.target_id == target_id))
 
     def has_waiters(self, target_id: str) -> bool:
-        target = self.db.get(Target, target_id)
-        tags = list(target.tags or []) if target else []
-        statement = select(func.count()).where(WaitlistEntry.status == "waiting")
-        condition = WaitlistEntry.target_id == target_id
-        if tags:
-            condition = condition | WaitlistEntry.tag.in_(tags)
-        return bool(self.db.scalar(statement.where(condition)))
+        return bool(
+            self.db.scalar(
+                select(func.count()).where(
+                    WaitlistEntry.status == "waiting",
+                    WaitlistEntry.target_id == target_id,
+                )
+            )
+        )
 
     def get(self, reservation_id: str):
         return (

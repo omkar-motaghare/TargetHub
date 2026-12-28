@@ -195,23 +195,16 @@ def test_deploy_reports_missing_program_before_download(runtime):
     assert "not installed or executable" in result["message"]
 
 
-def test_router_uses_local_config_not_hub_supplied_metadata(runtime, tmp_path):
-    line_dir = make_gpio_tree(tmp_path, 17)
-    local = power_metadata(tmp_path)
-    router = runtime.OperationRouter(
-        {"resources": [{"resource_key": "power:relay1", "resource_type": "power", "metadata": local}]}
-    )
+def test_router_rejects_agent_power_resources(runtime):
+    router = runtime.OperationRouter({"resources": []})
     payload = {
         "resource_type": "power",
         "resource_key": "power:relay1",
         "operation": "on",
-        "resource_metadata": {"backend": "sysfs", "gpio_base": "/etc", "line": 1},
+        "resource_metadata": {},
     }
-    assert router.execute(payload)["success"]
-    assert (line_dir / "value").read_text() == "1"
-
-    unknown = router.execute({**payload, "resource_key": "power:other"})
-    assert not unknown["success"] and "not configured" in unknown["message"]
+    result = router.execute(payload)
+    assert not result["success"] and "Unsupported resource type 'power'" in result["message"]
 
 
 def test_serial_runtime_real_pty_roundtrip(runtime):

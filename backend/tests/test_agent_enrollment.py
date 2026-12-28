@@ -297,6 +297,37 @@ def test_heartbeat_duplicate_entries_keep_single_resource():
     assert updated.resources[0].display_name == "ttyUSB0"
 
 
+def test_heartbeat_marks_missing_resources_unavailable_and_preserves_mapping():
+    repository = FakeRepository()
+    service = AgentService(repository)
+
+    _enrollment, token = service.create_enrollment("agent-disconnect")
+    agent, _ = service.enroll(token, "windows-host")
+    resource = type(
+        "Resource",
+        (),
+        {
+            "resource_key": "COM4",
+            "resource_type": "serial",
+            "display_name": "USB Serial Port (COM4)",
+            "metadata": {"path": "COM4"},
+            "available": True,
+        },
+    )()
+    first = service.heartbeat(agent, "windows-host", [resource])
+    resource_id = first.resources[0].id
+
+    disconnected = service.heartbeat(agent, "windows-host", [])
+    assert len(disconnected.resources) == 1
+    assert disconnected.resources[0].id == resource_id
+    assert disconnected.resources[0].available is False
+
+    reconnected = service.heartbeat(agent, "windows-host", [resource])
+    assert len(reconnected.resources) == 1
+    assert reconnected.resources[0].id == resource_id
+    assert reconnected.resources[0].available is True
+
+
 def test_heartbeat_rejects_malformed_resource_fields():
     with pytest.raises(ValidationError):
         AgentHeartbeat(

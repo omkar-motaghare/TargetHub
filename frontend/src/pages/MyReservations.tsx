@@ -181,7 +181,7 @@ export default function MyReservations() {
             {waitlist.map((entry) => (
               <div key={entry.id} className="list-item">
                 <div>
-                  <strong>{entry.target_id ? targetsById[entry.target_id]?.name || 'target' : `any #${entry.tag}`}</strong>
+                  <strong>{targetsById[entry.target_id]?.name || 'target'}</strong>
                   <div className="muted">
                     #{entry.position} in queue · {formatDuration(entry.duration_minutes)} · joined {relativeTime(entry.created_at)}
                   </div>

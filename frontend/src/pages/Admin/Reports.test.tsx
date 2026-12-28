@@ -12,10 +12,9 @@ const report: UsageReport = {
   period: { from: '', to: '', hours: 720 },
   totals: { targets: 2, reservations: 3, users: 2, booked_hours: 16, idle_reservations: 1, idle_hours: 2, idle_share_percent: 12.5 },
   targets: [
-    { target_id: 't1', name: 'B1', tags: ['stm32'], reservations: 2, users: 2, booked_hours: 12, utilisation_percent: 5, idle_reservations: 1, idle_hours: 2 },
-    { target_id: 't2', name: 'B2', tags: [], reservations: 0, users: 0, booked_hours: 0, utilisation_percent: 0, idle_reservations: 0, idle_hours: 0 },
+    { target_id: 't1', name: 'B1', reservations: 2, users: 2, booked_hours: 12, utilisation_percent: 5, idle_reservations: 1, idle_hours: 2 },
+    { target_id: 't2', name: 'B2', reservations: 0, users: 0, booked_hours: 0, utilisation_percent: 0, idle_reservations: 0, idle_hours: 0 },
   ],
-  tags: [{ tag: 'stm32', targets: 1, reservations: 2, booked_hours: 12, utilisation_percent: 5 }],
   users: [{ user_id: 'alice', reservations: 2, targets: 1, booked_hours: 14, idle_reservations: 0, idle_hours: 0 }],
   teams: [{ team: 'firmware', members: 3, active_users: 2, reservations: 2, booked_hours: 14, idle_hours: 0 }],
   idle: [{ reservation_id: 'r1', target: 'B1', user_id: 'bob', starts_at: '2026-11-01T10:00:00Z', hours_held: 2, note: 'flash test' }],

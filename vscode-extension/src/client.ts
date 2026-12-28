@@ -12,13 +12,12 @@ export class HubError extends Error {
 }
 
 export type Availability = { state: string; reserved_by: string | null; reserved_until: string | null }
-export type Target = { id: string; name: string; enabled: boolean; tags?: string[]; availability?: Availability | null }
+export type Target = { id: string; name: string; enabled: boolean; availability?: Availability | null }
 export type Reservation = { id: string; target_id: string; user_id: string; status: string; starts_at?: string; ends_at?: string }
 export type Session = { id: string; target_id: string; capability_type: string; status: string; reservation_id?: string }
 export type WaitlistEntry = {
   id: string
-  target_id?: string
-  tag?: string
+  target_id: string
   status: string
   position?: number
   reservation_id?: string
@@ -129,10 +128,6 @@ export class HubClient {
     return this.request('GET', '/targets')
   }
 
-  listTags(): Promise<string[]> {
-    return this.request('GET', '/targets/tags')
-  }
-
   reserve(targetId: string, minutes: number): Promise<Reservation> {
     const start = new Date()
     return this.request('POST', '/reservations', {
@@ -140,10 +135,6 @@ export class HubClient {
       starts_at: start.toISOString(),
       ends_at: new Date(start.getTime() + minutes * 60_000).toISOString(),
     })
-  }
-
-  reserveAny(tag: string, minutes: number): Promise<Reservation> {
-    return this.request('POST', '/reservations/any', { tag, duration_minutes: minutes })
   }
 
   extend(reservationId: string, minutes: number): Promise<Reservation> {
@@ -214,10 +205,9 @@ export class HubClient {
     return this.websocket(sessionId, 'tunnel')
   }
 
-  joinWaitlist(targetId: string | undefined, tag: string | undefined, minutes: number): Promise<WaitlistEntry> {
+  joinWaitlist(targetId: string, minutes: number): Promise<WaitlistEntry> {
     return this.request('POST', '/waitlist', {
       target_id: targetId,
-      tag,
       duration_minutes: minutes,
       note: null,
     })

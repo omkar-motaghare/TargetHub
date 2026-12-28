@@ -14,6 +14,7 @@ param(
   [Parameter(Mandatory = $true)][string]$AgentSha256,
   [switch]$AllowInsecureHttp,
   [switch]$SkipPyserial,
+  [switch]$SkipTerminalDependencies,
   [switch]$SkipDependencyInstall,
   [string]$InstallDir = '',
   [string]$ConfigDir = '',
@@ -28,10 +29,211 @@ function Fail([string]$Message) {
   exit 1
 }
 
+function Assert-NotReparsePath([string]$Path) {
+  $fullPath = [IO.Path]::GetFullPath($Path)
+  $current = [IO.Directory]::GetParent([IO.Path]::GetFullPath($fullPath))
+  while ($null -ne $current) {
+    if ($current.Exists -and (($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+      Fail "Refusing reparse-point config path component: $($current.FullName)"
+    }
+    $current = $current.Parent
+  }
+  if (Test-Path -LiteralPath $fullPath) {
+    $item = Get-Item -LiteralPath $fullPath -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+      Fail "Refusing reparse-point config path: $fullPath"
+    }
+  }
+  return $fullPath
+}
+
+function Set-RestrictedAcl([string]$Path, [bool]$Directory) {
+  $systemSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+  $adminsSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+  $acl = if ($Directory) {
+    [Security.AccessControl.DirectorySecurity]::new()
+  } else {
+    [Security.AccessControl.FileSecurity]::new()
+  }
+  $acl.SetOwner($adminsSid)
+  $acl.SetAccessRuleProtection($true, $false)
+  $inheritance = if ($Directory) {
+    [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor `
+      [Security.AccessControl.InheritanceFlags]::ObjectInherit
+  } else {
+    [Security.AccessControl.InheritanceFlags]::None
+  }
+  foreach ($identity in @($systemSid, $adminsSid)) {
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+      $identity,
+      [Security.AccessControl.FileSystemRights]::FullControl,
+      $inheritance,
+      [Security.AccessControl.PropagationFlags]::None,
+      [Security.AccessControl.AccessControlType]::Allow
+    )
+    $acl.AddAccessRule($rule) | Out-Null
+  }
+  Set-Acl -LiteralPath $Path -AclObject $acl
+
+  $actual = Get-Acl -LiteralPath $Path
+  $ownerSid = $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value
+  $identities = @($actual.Access | ForEach-Object {
+    $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+  })
+  if (
+    $ownerSid -ne $adminsSid.Value -or
+    $identities.Count -ne 2 -or
+    $identities -notcontains $systemSid.Value -or
+    $identities -notcontains $adminsSid.Value
+  ) {
+    Fail "TargetHub config ACL verification failed for $Path."
+  }
+}
+
+function Protect-AgentConfigDirectory([string]$Path) {
+  $safePath = Assert-NotReparsePath $Path
+  $protectedRoot = if (
+    $safePath.StartsWith(
+      $env:ProgramData + [IO.Path]::DirectorySeparatorChar,
+      [StringComparison]::OrdinalIgnoreCase
+    )
+  ) {
+    [IO.Path]::GetFullPath($env:ProgramData)
+  } elseif (
+    $safePath.StartsWith(
+      $env:ProgramFiles + [IO.Path]::DirectorySeparatorChar,
+      [StringComparison]::OrdinalIgnoreCase
+    )
+  ) {
+    [IO.Path]::GetFullPath($env:ProgramFiles)
+  } else {
+    [IO.Path]::GetPathRoot($safePath)
+  }
+
+  $directories = @()
+  $current = [IO.DirectoryInfo]::new($safePath)
+  while (
+    $null -ne $current -and
+    -not [string]::Equals(
+      $current.FullName,
+      $protectedRoot,
+      [StringComparison]::OrdinalIgnoreCase
+    )
+  ) {
+    if (-not $current.Exists) {
+      Fail "TargetHub config directory is missing: $($current.FullName)"
+    }
+    $directories += $current
+    $current = $current.Parent
+  }
+  foreach ($directory in ($directories | Select-Object -Last 1000 | Sort-Object {
+    $_.FullName.Length
+  })) {
+    Assert-NotReparsePath $directory.FullName | Out-Null
+    & takeown /F $directory.FullName /A | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Fail "Unable to take ownership of the TargetHub config directory path."
+    }
+    Set-RestrictedAcl $directory.FullName $true
+  }
+}
+
+function Write-AgentConfig([string]$Path, $Config) {
+  $safePath = Assert-NotReparsePath $Path
+  $directory = Split-Path -Parent $safePath
+  Assert-NotReparsePath $directory | Out-Null
+  $temporary = Join-Path $directory ".$([IO.Path]::GetRandomFileName())"
+  $stream = $null
+  try {
+    $stream = [IO.File]::Open(
+      $temporary,
+      [IO.FileMode]::CreateNew,
+      [IO.FileAccess]::Write,
+      [IO.FileShare]::ReadWrite
+    )
+    Set-RestrictedAcl $temporary $false
+    $json = $Config | ConvertTo-Json -Depth 5
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
+    $bytes = $utf8NoBom.GetBytes($json)
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush($true)
+    $stream.Dispose()
+    $stream = $null
+    Assert-NotReparsePath $temporary | Out-Null
+    Assert-NotReparsePath $safePath | Out-Null
+    if (Test-Path -LiteralPath $safePath) {
+      [IO.File]::Replace($temporary, $safePath, $null)
+    } else {
+      [IO.File]::Move($temporary, $safePath)
+    }
+  } finally {
+    if ($null -ne $stream) { $stream.Dispose() }
+    if (Test-Path -LiteralPath $temporary) {
+      Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 function Refresh-ProcessPath {
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
   $env:Path = @($machinePath, $userPath) -join [IO.Path]::PathSeparator
+}
+
+function Download-TargetHubFile {
+  param(
+    [Parameter(Mandatory = $true)][string]$Uri,
+    [Parameter(Mandatory = $true)][string]$Destination
+  )
+
+  $offset = [long]0
+  $total = [long]-1
+  $outputStream = [IO.File]::Create($Destination)
+  try {
+    while ($total -lt 0 -or $offset -lt $total) {
+      $lastError = $null
+      for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+          $request = [Net.HttpWebRequest]::Create($Uri)
+          $request.Proxy = $null
+          $request.Timeout = 15000
+          $request.ReadWriteTimeout = 15000
+          $request.AddRange($offset, $offset + 4095)
+          $response = $request.GetResponse()
+          try {
+            $inputStream = $response.GetResponseStream()
+            $memory = [IO.MemoryStream]::new()
+            try {
+              $inputStream.CopyTo($memory)
+              $bytes = $memory.ToArray()
+            } finally {
+              $memory.Dispose()
+              $inputStream.Dispose()
+            }
+            $contentRange = $response.Headers['Content-Range']
+          } finally {
+            $response.Dispose()
+          }
+          if (-not $bytes.Length) { throw 'TargetHub returned an empty download chunk' }
+          $lastError = $null
+          break
+        } catch {
+          $lastError = $_.Exception
+          if ($attempt -lt 3) { Start-Sleep -Seconds ($attempt * 2) }
+        }
+      }
+      if ($null -ne $lastError) { Fail "TargetHub download failed for '$Uri' at byte $offset`: $lastError" }
+      $outputStream.Write($bytes, 0, $bytes.Length)
+      $offset += $bytes.Length
+      if ($contentRange) {
+        $total = [long](($contentRange -split '/')[1])
+      } else {
+        $total = $offset
+      }
+    }
+  } finally {
+    $outputStream.Dispose()
+  }
 }
 
 # --- validation -------------------------------------------------------------
@@ -124,10 +326,13 @@ Write-Host "Using Python: $PythonExe"
 
 # --- download + verify ------------------------------------------------------
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
+Assert-NotReparsePath $ConfigDir | Out-Null
 New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir | Out-Null
+Assert-NotReparsePath $ConfigDir | Out-Null
+Protect-AgentConfigDirectory $ConfigDir
 $AgentPath = Join-Path $InstallDir 'targethub_agent.py'
 $TempPath = "$AgentPath.tmp"
-Invoke-WebRequest -UseBasicParsing -Uri "$TargetHubUrl/web/agent/targethub_agent.py" -OutFile $TempPath
+Download-TargetHubFile -Uri "$TargetHubUrl/web/agent/targethub_agent.py" -Destination $TempPath
 $actual = (Get-FileHash -Path $TempPath -Algorithm SHA256).Hash
 if ($actual -ne $AgentSha256) {
   Remove-Item -Force $TempPath
@@ -142,6 +347,21 @@ if (-not $SkipPyserial) {
   & $PythonExe -m ensurepip --upgrade 2>$null
   & $PythonExe -m pip install --disable-pip-version-check --quiet --upgrade pyserial
   if ($LASTEXITCODE -ne 0) { Fail 'pyserial installation failed; the Windows agent cannot provide COM-port resources.' }
+}
+$VenvPath = Join-Path $InstallDir 'venv'
+$VenvPython = Join-Path $VenvPath 'Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $VenvPython)) {
+  & $PythonExe -m venv $VenvPath
+  if ($LASTEXITCODE -ne 0) { Fail 'Unable to create the TargetHub Agent virtual environment.' }
+}
+if (-not $SkipPyserial) {
+  & $VenvPython -m pip install --disable-pip-version-check --quiet --upgrade pyserial==3.5
+  if ($LASTEXITCODE -ne 0) { Fail 'pyserial installation in the Agent virtual environment failed.' }
+}
+if (-not $SkipTerminalDependencies) {
+  Write-Host 'Installing terminal dependencies for browser SSH and Telnet...'
+  & $VenvPython -m pip install --disable-pip-version-check --quiet --upgrade cryptography==44.0.1 paramiko==3.5.1
+  if ($LASTEXITCODE -ne 0) { Fail 'Terminal dependency installation failed.' }
 }
 
 # --- configuration ----------------------------------------------------------
@@ -161,13 +381,25 @@ if (-not (Test-Path $ConfigPath) -or -not (Select-String -Path $ConfigPath -Patt
     allow_insecure_http         = [bool]$AllowInsecureHttp
     resources                   = @()
   }
-  $config | ConvertTo-Json -Depth 5 | Set-Content -Path $ConfigPath -Encoding UTF8
+  Write-AgentConfig $ConfigPath $config
 }
-& icacls $ConfigDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
+Assert-NotReparsePath $ConfigPath | Out-Null
+& takeown /F $ConfigPath /A | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  Fail "Unable to take ownership of the TargetHub Agent config."
+}
+Set-RestrictedAcl $ConfigPath $false
+
+# Enroll synchronously so installation succeeds only after TargetHub accepted this Agent.
+Write-Host 'Enrolling Agent with TargetHub...'
+& $VenvPython $AgentPath --config $ConfigPath --enroll-only
+if ($LASTEXITCODE -ne 0) {
+  Fail "Agent enrollment failed. Check the TargetHub URL, network route and one-time token."
+}
 
 # --- scheduled task ---------------------------------------------------------
 $TaskName = "TargetHub Agent $Instance"
-$cmdLine = "/c `"`"$PythonExe`" `"$AgentPath`" --config `"$ConfigPath`" >> `"$LogPath`" 2>&1`""
+$cmdLine = "/c `"`"$VenvPython`" `"$AgentPath`" --config `"$ConfigPath`" >> `"$LogPath`" 2>&1`""
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmdLine -WorkingDirectory $InstallDir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
@@ -177,10 +409,17 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceA
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
   -Principal $taskPrincipal -Description 'TargetHub Agent' -Force | Out-Null
 Start-ScheduledTask -TaskName $TaskName
+Start-Sleep -Seconds 3
+$task = Get-ScheduledTask -TaskName $TaskName
+if ($task.State -ne 'Running') {
+  $info = Get-ScheduledTaskInfo -TaskName $TaskName
+  $logTail = if (Test-Path $LogPath) { (Get-Content $LogPath -Tail 20) -join [Environment]::NewLine } else { 'no Agent log yet' }
+  Fail "Agent task did not remain running (state: $($task.State), result: $($info.LastTaskResult)). Log: $logTail"
+}
 
 Write-Host ''
 Write-Host "TargetHub Agent installed and started: scheduled task '$TaskName'" -ForegroundColor Green
-Write-Host "Python: $PythonExe"
+Write-Host "Python: $VenvPython"
 Write-Host "Config: $ConfigPath"
 Write-Host "Logs:   $LogPath"
 Write-Host "Status: Get-ScheduledTask -TaskName '$TaskName' | Get-ScheduledTaskInfo"

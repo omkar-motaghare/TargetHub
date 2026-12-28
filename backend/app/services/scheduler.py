@@ -122,6 +122,21 @@ def run_maintenance(db: Session, now: datetime | None = None) -> dict[str, int]:
         )
     ).rowcount or 0
     stats["health_results_purged"] = purge_results(db, now)
+    terminal_sessions = select(TargetSession.id).where(
+        TargetSession.capability_type.in_(("ssh", "telnet"))
+    )
+    stats["terminal_payloads_cleared"] = (
+        db.execute(
+            update(AgentOperation)
+            .where(
+                AgentOperation.session_id.in_(terminal_sessions),
+                AgentOperation.status.in_(("completed", "failed", "cancelled", "timed_out")),
+                AgentOperation.completed_at <= now - timedelta(seconds=30),
+            )
+            .values(params={}, result_data={})
+        ).rowcount
+        or 0
+    )
     db.execute(delete(Notification).where(Notification.created_at < now - NOTIFICATION_RETENTION))
     db.execute(delete(RefreshToken).where(RefreshToken.expires_at < now - timedelta(days=1)))
     stats["audit_purged"] = db.execute(

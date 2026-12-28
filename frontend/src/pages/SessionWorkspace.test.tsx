@@ -11,6 +11,11 @@ vi.mock('../services/api')
 vi.mock('../components/SerialConsole', () => ({
   default: ({ sessionId }: { sessionId: string }) => <div>console for {sessionId}</div>,
 }))
+vi.mock('../components/TerminalConsole', () => ({
+  default: ({ sessionId, protocol }: { sessionId: string; protocol: string }) => (
+    <div>{protocol} terminal for {sessionId}</div>
+  ),
+}))
 
 function makeSession(capability_type: Session['capability_type'], status = 'active'): Session {
   return {
@@ -21,7 +26,7 @@ function makeSession(capability_type: Session['capability_type'], status = 'acti
 
 const target: Target = {
   id: 't1', name: 'BOARD-7', description: null, vendor: null, board_model: null, serial_number: null, lab_name: null,
-  location: null, status: 'available', status_reason: null, tags: [], enabled: true, created_at: '', updated_at: '',
+  location: null, status: 'available', status_reason: null, enabled: true, created_at: '', updated_at: '',
   capabilities: [{ id: 'c1', target_id: 't1', name: 'Relay', capability_type: 'power', enabled: true, hosting: 'server', mode: 'dd', created_at: '', updated_at: '' }],
 }
 
@@ -62,6 +67,18 @@ describe('SessionWorkspace', () => {
     expect(screen.getByLabelText('SSH command').textContent).toContain('tunnel s1 --local-port 2222')
     expect(screen.getByLabelText('GDB (debugger) command').textContent).toContain('target remote :3333')
     expect(screen.getByLabelText('SSH (one command) command').textContent).toContain('--stdio')
+  })
+
+  it.each(['ssh', 'telnet'] as const)('mounts the browser %s terminal', async (protocol) => {
+    vi.mocked(api.getSession).mockResolvedValue(makeSession(protocol))
+    vi.mocked(api.listSessionOperations).mockResolvedValue({
+      session_id: 's1',
+      capability_type: protocol,
+      operations: ['open', 'read', 'write', 'resize', 'close'],
+    })
+    renderWorkspace()
+    expect(await screen.findByText(`${protocol} terminal for s1`)).toBeInTheDocument()
+    expect(screen.queryByText('Connect from your computer')).toBeNull()
   })
 
   it('shows power state, offers only supported operations and confirms destructive ones', async () => {

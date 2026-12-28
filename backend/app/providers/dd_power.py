@@ -118,6 +118,7 @@ def build_dd_config(cfg: dict[str, Any]) -> DDPowerConfig:
     hub_mac = str(cfg.get("hub_mac", "")).strip().upper()
     if not MAC_PATTERN.fullmatch(hub_mac):
         raise ValueError("DD power 'hub_mac' must be a MAC address like AA:BB:CC:DD:EE:FF")
+    hub_mac = re.sub(r"[:-]", "", hub_mac)
     api_key_env = cfg.get("api_key_env")
     if api_key_env:
         api_key_env = str(api_key_env).strip()

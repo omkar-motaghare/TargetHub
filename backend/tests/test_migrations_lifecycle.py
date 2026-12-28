@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.db.models.invitation import UserInvitation
 from app.db.models.user import User
 from app.models.agent import Agent, AgentResource
+from app.models.agent_config import AgentConfigApply, AgentConfigVersion
 from app.models.agent_operation import AgentOperation
 from app.models.audit import AuditLog
 from app.models.reservation import Reservation
@@ -26,7 +27,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-EXPECTED_HEAD = "20261130_01"
+EXPECTED_HEAD = "20261228_01"
 
 
 def _alembic_head() -> str:
@@ -80,6 +81,8 @@ def test_migrations_apply_to_empty_database_and_reach_head(tmp_path: Path):
         "agent_resources",
         "agent_enrollments",
         "agent_operations",
+        "agent_config_versions",
+        "agent_config_applies",
         "users",
         "user_invitations",
         "audit_logs",
@@ -185,6 +188,25 @@ def test_representative_records_can_be_created_after_migrations(tmp_path: Path):
         )
 
         db.add_all([capability, reservation, session, operation, audit, invitation])
+        db.flush()
+        config_version = AgentConfigVersion(
+            agent_id=agent.id,
+            version=1,
+            schema_version=1,
+            desired_config={"schema_version": 1, "resources": []},
+            config_sha256="a" * 64,
+            created_by=user.username,
+        )
+        db.add(config_version)
+        db.flush()
+        db.add(
+            AgentConfigApply(
+                agent_id=agent.id,
+                config_version_id=config_version.id,
+                reported_version=1,
+                status="pending",
+            )
+        )
         db.commit()
 
     with Session(engine) as db:
@@ -198,6 +220,8 @@ def test_representative_records_can_be_created_after_migrations(tmp_path: Path):
         assert db.query(AgentOperation).count() == 1
         assert db.query(AuditLog).count() == 1
         assert db.query(UserInvitation).count() == 1
+        assert db.query(AgentConfigVersion).count() == 1
+        assert db.query(AgentConfigApply).count() == 1
 
 
 def test_upgrade_from_existing_branch_revision_to_head(tmp_path: Path):
@@ -217,7 +241,27 @@ def test_upgrade_from_existing_branch_revision_to_head(tmp_path: Path):
     tables = set(inspect(engine).get_table_names())
     assert "users" in tables
     assert "audit_logs" in tables
+    assert "agent_config_versions" in tables
+    assert "agent_config_applies" in tables
 
     with engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     assert version == _alembic_head()
+
+
+def test_agent_config_migration_downgrade_and_reupgrade(tmp_path: Path):
+    db_path = tmp_path / "config-downgrade.sqlite3"
+    db_url = f"sqlite:///{db_path}"
+    _run_alembic(db_url, "upgrade", "head")
+    _run_alembic(db_url, "downgrade", "20261214_01")
+
+    inspector = inspect(create_engine(db_url))
+    assert "agent_config_versions" not in inspector.get_table_names()
+    assert "agent_config_applies" not in inspector.get_table_names()
+    assert "profile_catalog" not in {
+        column["name"] for column in inspector.get_columns("agents")
+    }
+
+    _run_alembic(db_url, "upgrade", "head")
+    engine = create_engine(db_url)
+    assert "agent_config_versions" in inspect(engine).get_table_names()

@@ -48,7 +48,7 @@ class Target(Base):
     # Why a target is in maintenance/retired (shown to users).
     status_reason: Mapped[str | None] = mapped_column(String(500))
 
-    # Free-form labels for grouping and "reserve any board tagged X".
+    # Retained for migration compatibility; no longer exposed or used.
     tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
     enabled: Mapped[bool] = mapped_column(

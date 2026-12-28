@@ -23,11 +23,14 @@ Start with `docker compose ps` and `docker compose logs --tail=200 api`. Every A
 | `certificate verify failed` | The server uses a private CA: set `ca_bundle` in the agent config. Do not switch to http. |
 | "targethub_url must be https://" | Use HTTPS, or (closed lab only) set `"allow_insecure_http": true` in the agent config / re-run the installer with `--allow-insecure-http` / `-AllowInsecureHttp`. |
 | Agent goes offline every few minutes | Network or proxy drops long requests. Allow ≥ 30 s idle on the path to `/api/v1/agents/*/operations/poll`; check the host is not sleeping (Windows power plan). |
+| Browser SSH says terminal support is not installed | Upgrade/reinstall the Agent. Its protected virtual environment must contain `paramiko`, `cryptography` and `pyserial`. |
+| Browser SSH/Telnet cannot open after a Hub upgrade | Apply Alembic migration `20261228_01`, restart the Hub, then upgrade/reinstall the Agent on the rig. Keep the existing Agent credential and local config. |
+| Browser SSH host-key failure | Verify the target key fingerprint out of band and update the matching Agent resource/profile. Never disable pin validation. |
+| SSH/Telnet cannot resume | The reconnect grace or Agent channel ended. Re-enter SSH credentials; resume never replays them. |
 | Serial port missing from resources | Check `ls -l /dev/serial/by-id/` (Linux) or Device Manager (Windows). The service user needs `dialout` membership (installer adds it; restart after adding). On Windows make sure `pyserial` is installed for the Python the task uses. |
 | "Serial path … is not allowed on this Agent" | Only discovered or configured ports can be opened. Add the port to `resources` in the agent config. |
 | Port busy / permission denied | Another program (screen, minicom, an IDE serial monitor) holds the port. Close it. |
 | Garbage on the console | Wrong `baudrate` in the agent config for that port. |
-| GPIO power fails | `gpioinfo` to confirm chip/line; user in `gpio` group; `"backend": "gpiod"` on current kernels. |
 | Deploy "sha256 mismatch" | The artifact changed or the URL redirects to an error page. Recompute the hash of the exact file. |
 
 ## Power (DD and HTTP)

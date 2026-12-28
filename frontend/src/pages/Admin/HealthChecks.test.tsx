@@ -11,7 +11,7 @@ vi.mock('../../services/api')
 function target(id: string, name: string, status = 'available'): Target {
   return {
     id, name, description: null, vendor: null, board_model: null, serial_number: null, lab_name: null, location: null,
-    status, status_reason: null, tags: [], enabled: true, created_at: '', updated_at: '', capabilities: [],
+    status, status_reason: null, enabled: true, created_at: '', updated_at: '', capabilities: [],
   } as Target
 }
 

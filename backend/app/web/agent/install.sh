@@ -240,6 +240,12 @@ fi
 python3 -c "import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())" "$TEMP_AGENT_PATH"
 chmod 0755 "$TEMP_AGENT_PATH"
 mv "$TEMP_AGENT_PATH" "$AGENT_PATH"
+VENV_DIR="$BASE_DIR/venv"
+if [[ ! -x "$VENV_DIR/bin/python" ]]; then
+  python3 -m venv "$VENV_DIR"
+fi
+"$VENV_DIR/bin/python" -m pip install --disable-pip-version-check --quiet \
+  --upgrade pyserial==3.5 cryptography==44.0.1 paramiko==3.5.1
 
 if [[ "$STAGE_ONLY" == "0" ]]; then
   if ! id "$SERVICE_USER" >/dev/null 2>&1; then
@@ -249,7 +255,7 @@ if [[ "$STAGE_ONLY" == "0" ]]; then
       adduser -S -D -H -h "$INSTALL_DIR" -s /sbin/nologin "$SERVICE_USER"
     fi
   fi
-  for group in dialout gpio plugdev; do
+  for group in dialout plugdev; do
     if grep -q "^${group}:" /etc/group; then
       if command -v usermod >/dev/null 2>&1; then
         usermod -aG "$group" "$SERVICE_USER"
@@ -328,7 +334,7 @@ NotifyAccess=main
 User=$SERVICE_USER
 UMask=0077
 WorkingDirectory=$INSTALL_DIR
-ExecStart=/usr/bin/python3 $INSTALL_DIR/targethub_agent.py --config $CONFIG_DIR/%i.json
+ExecStart=$INSTALL_DIR/venv/bin/python $INSTALL_DIR/targethub_agent.py --config $CONFIG_DIR/%i.json
 Restart=always
 RestartSec=5
 WatchdogSec=120
@@ -342,8 +348,8 @@ ProtectKernelLogs=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=$CONFIG_DIR -/sys/class/gpio
-MemoryMax=64M
+ReadWritePaths=$CONFIG_DIR
+MemoryMax=128M
 
 [Install]
 WantedBy=multi-user.target

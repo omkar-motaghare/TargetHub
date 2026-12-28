@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
@@ -45,6 +45,9 @@ class TargetSession(Base):
         String(36),
         ForeignKey("agent_resources.id", ondelete=ON_DELETE_SET_NULL),
         index=True,
+    )
+    terminal_generation: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active", index=True)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)

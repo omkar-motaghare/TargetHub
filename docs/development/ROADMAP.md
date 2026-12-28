@@ -6,11 +6,11 @@ TargetHub is an internal product. Each engineering team installs, operates and m
 
 ## Implemented on `develop`
 
-- Reservations, future booking, policy limits, extension, reserve-by-tag, calendar and waitlist.
+- Reservations, future booking, policy limits, extension, calendar and per-target waitlist.
 - Local accounts with admin/user/viewer roles, refresh tokens and personal API tokens.
 - Responsive React UI, including detailed target tiles and direct reservation actions.
 - Browser serial console, buffering, downloadable transcripts and transcript search.
-- DD, HTTP and agent GPIO power providers.
+- DD power provider; Agent GPIO and generic HTTP power are intentionally out of scope.
 - Agent-backed serial, deployment and tunnel operations.
 - Linux/Raspberry Pi and Windows agent installers.
 - Firmware upload, local/S3-compatible storage and checksum-enforced deployment.
@@ -27,16 +27,16 @@ TargetHub is an internal product. Each engineering team installs, operates and m
 - PostgreSQL initialization and complete Alembic migration chain.
 - Healthy API and database containers.
 - Installer liveness/readiness checks.
-- Raspberry Pi 4 Debian 12 host prerequisites and GPIO environment.
+- Raspberry Pi 4 Debian 12 host prerequisites and serial/USB environment.
 
 ## Release-candidate priorities
 
 1. Enroll a real Raspberry Pi agent and verify online/offline/restart behavior.
 2. Validate RP2040-Zero USB-CDC serial console and transcript flow.
-3. Validate BeagleBone Black reservation and SSH/SFTP tunnel flow.
+3. Validate BeagleBone Black reservation, SSH/SFTP and browser HTTP tunnel flow.
 4. Validate STM32F407 deployment and OpenOCD GDB tunnel using ST-Link.
 5. Validate Windows agent Python bootstrap, SYSTEM startup and COM-port access.
-6. Verify real DD and GPIO-relay power paths.
+6. Verify the real DD power path.
 7. Run clean backend, frontend, Docker, Windows and Playwright CI at the candidate commit.
 8. Verify backup, full restore, upgrade and rollback with representative data.
 9. Verify Windows and Linux reboot recovery.
@@ -52,6 +52,7 @@ TargetHub is an internal product. Each engineering team installs, operates and m
 - Disk, log, artifact and transcript retention safeguards.
 - Gateway Agent profile for fail-closed network isolation: session-scoped SSH/Telnet/SFTP,
   controlled FTP passive-port proxying, local IP/port allowlists, firewall admission and cleanup.
+- USB/IP profile for native vendor USB devices when a software package cannot use serial or GDB.
 - Pre-logon unattended Windows runtime qualification.
 - Optional SSO through Microsoft Entra ID/OIDC and LDAP.
 - Timed serial-session replay.

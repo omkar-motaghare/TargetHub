@@ -128,30 +128,12 @@ def usage_report(db: Session, start: datetime, end: datetime, now: datetime | No
             {
                 "target_id": target_id,
                 "name": target.name,
-                "tags": list(target.tags or []),
                 "reservations": data["reservations"] if data else 0,
                 "users": len(data["users"]) if data else 0,
                 "booked_hours": _hours(booked),
                 "utilisation_percent": round(min(100.0, booked / period_seconds * 100), 1),
                 "idle_reservations": data["idle_reservations"] if data else 0,
                 "idle_hours": _hours(data["idle_seconds"]) if data else 0.0,
-            }
-        )
-
-    tag_rows = []
-    by_tag: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in target_rows:
-        for tag in row["tags"]:
-            by_tag[tag].append(row)
-    for tag, rows in sorted(by_tag.items()):
-        booked = sum(item["booked_hours"] for item in rows)
-        tag_rows.append(
-            {
-                "tag": tag,
-                "targets": len(rows),
-                "reservations": sum(item["reservations"] for item in rows),
-                "booked_hours": round(booked, 2),
-                "utilisation_percent": round(min(100.0, booked * 3600 / (period_seconds * len(rows)) * 100), 1),
             }
         )
 
@@ -205,7 +187,6 @@ def usage_report(db: Session, start: datetime, end: datetime, now: datetime | No
             "idle_share_percent": round(total_idle / total_booked * 100, 1) if total_booked else 0.0,
         },
         "targets": target_rows,
-        "tags": tag_rows,
         "users": user_rows,
         "teams": team_rows,
         "idle": idle_rows[:IDLE_ROWS],
@@ -230,7 +211,6 @@ def waitlist_entries(db: Session, start: datetime, end: datetime, targets: dict[
             {
                 "user_id": entry.user_id,
                 "target": target.name if target else None,
-                "tag": entry.tag,
                 "status": entry.status,
                 "requested_at": _utc(entry.created_at).isoformat(),
                 "wait_minutes": wait,

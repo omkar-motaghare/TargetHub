@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
+
 from app.core.exceptions import ConflictResource, ResourceNotFound
 from app.core.metrics import metrics
 from app.providers import registry
@@ -255,6 +257,10 @@ class ProviderGateway:
         session = self._get_active_session(session_id, user_id)
         try:
             if self._uses_agent_transport(session):
+                if AgentOperationService.family_for(session.capability_type) == "terminal":
+                    raise ConflictResource(
+                        "Browser terminal operations are available only over the terminal WebSocket"
+                    )
                 if operation not in AgentOperationService.operations_for_family(session.capability_type):
                     raise ConflictResource(
                         f"Operation '{operation}' is not supported by capability '{session.capability_type}'"
@@ -306,7 +312,7 @@ class ProviderGateway:
             logger.warning(f"Failed to store serial transcript: {exc}")
 
     def finish(self, user_id: str, outcome: CompletedOperation) -> dict[str, Any]:
-        quiet = outcome.session.capability_type in {"serial", "tunnel"} and outcome.operation in {"read", "write"}
+        quiet = outcome.session.capability_type in {"serial", "tunnel", "ssh", "telnet"} and outcome.operation in {"read", "write", "resize"}
         if quiet:
             # Console reads/writes are high-volume; they go to the transcript and
             # metrics, not one audit row per keystroke.
@@ -365,8 +371,6 @@ class ProviderGateway:
     ) -> dict[str, Any]:
         """Route-friendly execute: database and provider work run in the threadpool,
         while waiting for an Agent result happens on the event loop."""
-        from starlette.concurrency import run_in_threadpool
-
         outcome = await run_in_threadpool(
             lambda: self.begin(session_id, user_id, operation, params, detached=detached)
         )
@@ -383,6 +387,83 @@ class ProviderGateway:
             outcome = outcome.completed(remote)
         return await run_in_threadpool(self.finish, user_id, outcome)
 
+    async def _terminal_execute_async(
+        self,
+        session_id: str,
+        user_id: str,
+        operation: str,
+        params: dict[str, Any] | None = None,
+        *,
+        auth: dict[str, Any] | None = None,
+        detached: bool = False,
+    ) -> dict[str, Any]:
+        if self.agent_operation_service is None:
+            raise ConflictResource("Agent transport is not configured")
+        session = await run_in_threadpool(self._get_active_session, session_id, user_id)
+        if (
+            AgentOperationService.family_for(session.capability_type) != "terminal"
+            or not self._uses_agent_transport(session)
+        ):
+            raise ConflictResource("Session is not an Agent browser terminal")
+        operation = operation.strip().lower()
+        if operation not in AgentOperationService.operations_for_family(session.capability_type):
+            raise ConflictResource(
+                f"Operation '{operation}' is not supported by capability '{session.capability_type}'"
+            )
+        if detached:
+            queued = await run_in_threadpool(
+                lambda: self.agent_operation_service.submit_for_session(
+                    session=session,
+                    user_id=user_id,
+                    operation=operation,
+                    params=params or {"transport": "terminal"},
+                    detached=True,
+                )
+            )
+            return {"operation_id": queued.id, "data": {}, "message": "Terminal close queued"}
+        try:
+            result = await self.agent_operation_service.consume_terminal_for_session_async(
+                session=session,
+                user_id=user_id,
+                operation=operation,
+                params=params,
+                auth=auth,
+            )
+            if operation in {"open", "close"}:
+                await run_in_threadpool(
+                    self._record,
+                    session,
+                    user_id,
+                    operation,
+                    True,
+                    "Terminal operation completed",
+                )
+            else:
+                metrics.inc(
+                    "targethub_provider_operations_total",
+                    labels={
+                        "capability": session.capability_type,
+                        "operation": operation,
+                        "success": "true",
+                    },
+                )
+            return result
+        except ConflictResource as exc:
+            await run_in_threadpool(
+                self._record, session, user_id, operation, False, "Terminal operation failed"
+            )
+            raise ConflictResource("Terminal operation failed") from exc
+
+    def terminal_protocol_for(self, session_id: str, user_id: str) -> str:
+        session = self._get_active_session(session_id, user_id)
+        if (
+            session.capability_type not in {"ssh", "telnet"}
+            or AgentOperationService.family_for(session.capability_type) != "terminal"
+            or not self._uses_agent_transport(session)
+        ):
+            raise ConflictResource("Session is not an Agent browser terminal")
+        return session.capability_type
+
     def operation_status(self, session_id: str, user_id: str, operation_id: str, *, is_admin: bool):
         session = self.session_repository.get(session_id)
         if session is None:
@@ -391,10 +472,7 @@ class ProviderGateway:
             raise ConflictResource("Only the session owner can view its operations")
         if self.agent_operation_service is None:
             raise ResourceNotFound("Agent operation", operation_id)
-        operation = self.agent_operation_service.get_for_session(session_id, operation_id)
-        described = AgentOperationService.describe(operation)
-        described["data"] = self._normalize(described["data"])
-        return described
+        return self.agent_operation_service.get_for_session(session_id, operation_id)
 
     def release_session(self, session_id: str) -> None:
         """Drop any cached provider for a closed/expired session."""

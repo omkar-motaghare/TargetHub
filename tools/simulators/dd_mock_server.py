@@ -37,10 +37,14 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _hub_id(value: str) -> str:
+    return str(value).replace(":", "").replace("-", "").upper()
+
+
 class DDState:
     def __init__(self, hub_mac: str, nodes: int, endpoints: int, confirm_delay: float, api_key: str | None):
         self.lock = threading.Lock()
-        self.hub_mac = hub_mac.upper()
+        self.hub_mac = _hub_id(hub_mac)
         self.confirm_delay = confirm_delay
         self.api_key = api_key
         self.emergency = False
@@ -78,7 +82,7 @@ class DDState:
             if self.fail_next is not None:
                 status, self.fail_next = self.fail_next, None
                 return status, {"status": "error", "message": "Injected failure"}
-            if hub_mac.upper() != self.hub_mac or node_id not in self.nodes:
+            if _hub_id(hub_mac) != self.hub_mac or node_id not in self.nodes:
                 return 404, {"status": "error", "message": "Node not found"}
             if (node_id, endpoint) not in self.endpoints:
                 return 404, {"status": "error", "message": "Endpoint not found"}
@@ -95,7 +99,7 @@ class DDState:
         return 202, {
             "status": "accepted",
             "message": "Command published. Waiting for device confirmation. Retries are capped at 6 total sends.",
-            "request": {"hub_mac": hub_mac.upper(), "node_id": node_id, "endpoint": endpoint, "state": normalized},
+            "request": {"hub_mac": _hub_id(hub_mac), "node_id": node_id, "endpoint": endpoint, "state": normalized},
             "node": node,
             "emergency_active": False,
             "last_known_endpoint_state": previous,
@@ -108,7 +112,7 @@ class DDState:
 
     def status(self, hub_mac: str, node_id: int, endpoint: int) -> tuple[int, dict]:
         with self.lock:
-            if hub_mac.upper() != self.hub_mac or node_id not in self.nodes:
+            if _hub_id(hub_mac) != self.hub_mac or node_id not in self.nodes:
                 return 404, {"status": "error", "message": "Node not found"}
             if (node_id, endpoint) not in self.endpoints:
                 return 404, {"status": "error", "message": "Endpoint not found"}

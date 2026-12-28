@@ -56,13 +56,12 @@ def join_waitlist(request: WaitlistJoin, db: DB, user=Depends(require_operator))
     entry = service.join(
         user.username,
         target_id=request.target_id,
-        tag=request.tag.strip().lower() if request.tag else None,
         duration_minutes=request.duration_minutes,
         note=request.note,
         privileged=is_admin_user(user),
     )
     AuditService(AuditRepository(db)).record(
-        action="waitlist.join", user_id=user.username, target_id=entry.target_id, detail=entry.tag
+        action="waitlist.join", user_id=user.username, target_id=entry.target_id
     )
     # The target may already be free.
     service.process()

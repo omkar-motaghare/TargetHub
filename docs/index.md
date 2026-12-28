@@ -20,7 +20,7 @@ TargetHub lets an embedded team reserve and safely use shared physical or IP-acc
 ## Deployment patterns
 
 - **Reservation-only target:** no agent required. TargetHub coordinates ownership but cannot prevent direct-IP bypass.
-- **Server-side power target:** DD or HTTP power runs on the server; no agent required.
+- **Server-side power target:** DD power runs on the server; no agent required.
 - **Full embedded target:** an agent provides serial, relay power and deployment tools.
 - **IP-only enforced target:** a gateway agent on the target network provides a reservation-bound SSH/Telnet tunnel.
 - **Debug target:** an agent starts OpenOCD or J-Link GDB Server and forwards the session-bound GDB port.
