@@ -1,0 +1,451 @@
+TARGETHUB NEXT-AGENT HANDOFF
+===========================
+
+This file contains:
+
+1. TargetHub onboarding, project journey and completion direction.
+2. A copy-paste prompt for an agent working in a freshly cloned repository.
+
+
+PART 1 — PROJECT JOURNEY, CURRENT STATUS AND COMPLETION DIRECTION
+================================================================
+
+1. What TargetHub is
+--------------------
+
+TargetHub is an internal embedded-lab platform that helps teams discover, reserve and operate shared
+hardware through one visible workflow.
+
+The intended architecture is:
+
+User browser / CLI / VS Code
+        |
+        v
+TargetHub Hub
+Authorization, reservations, API, UI and audit
+        |
+        v
+Rig Agent inside the target's private network
+        |
+        v
+Board / COM port / DD relay / SSH / Telnet / FTP / SFTP / J-Link / GDB server
+
+TargetHub should become the primary supported access path. Strict prevention of direct bypass
+additionally requires private VLANs, restricted Agent/gateway hosts and no ordinary-user access to
+the rig machines.
+
+
+2. Repository and deployment state
+----------------------------------
+
+- Repository: omkar-motaghare/TargetHub
+- Safe branch: develop
+- Safe documentation/release baseline: 5ea8e4a
+- Active continuation branch: wip/browser-file-transfer-handoff
+- WIP commit: 599a467
+- Current live Hub migration head: 20261228_01
+- WIP browser-transfer migration: 20261228_02 — NOT deployed
+- Live Hub: targethub02, healthy at http://10.91.123.145:5051
+- RIG-01 and RIG-02: online on Agent 0.3.0
+- WIP code must not be merged or deployed yet.
+
+Start by reading:
+
+- docs/project-continuation-2026-12-28.md
+- docs/operations/rollout-file-transfer.md
+- docs/targethub-team-adoption-playbook.md
+- Kanban task #11, when available in the original workspace
+
+
+3. Project journey so far
+-------------------------
+
+3.1 Discovery and hardware investigation
+
+- Reviewed the backend, frontend, SDK, CLI, VS Code extension, Agent and documentation.
+- Identified Raspberry Pi and Windows Agent requirements.
+- Verified the original Raspberry Pi hardware path:
+  - Agent enrollment;
+  - FTDI serial;
+  - serial input/output;
+  - transcript storage;
+  - raw SSH tunnel;
+  - reboot persistence;
+  - stable SSH host key.
+- Distinguished real hardware evidence from simulator-only or configuration-only work.
+
+
+3.2 Production hardening
+
+Completed major production improvements:
+
+- invite-only registration and password policy;
+- role/admin fixes and viewport notifications;
+- target-card and reservation UX improvements;
+- PostgreSQL serial NUL handling;
+- safer DD provider behavior and power confirmation;
+- raw tunnel hardening;
+- Linux/Windows installers and Agent upgrade support;
+- backup/restore, migration and health checks;
+- CLI and VS Code extension baseline parity;
+- strict documentation and release validation.
+
+
+3.3 Product scope clarification
+
+The agreed capability model is:
+
+- Serial Console
+- Power Control
+- SSH Terminal — Browser
+- Telnet Terminal — Browser
+- SFTP Files — Browser — currently WIP
+- FTP Files — Browser — currently WIP
+- Raw TCP Tunnel — Advanced
+- Debugger Tunnel — GDB/J-Link
+- Deploy
+
+Raw tunnels remain intentionally because advanced users need PuTTY/SSH/GDB/vendor tools. Browser
+capabilities are easier for normal users and do not expose private target networking to their
+laptops.
+
+
+3.4 DD power
+
+- Integrated the authoritative DD contract.
+- Verified the live DD service.
+- Confirmed Hub 441D64C0B6B4, node 1, and live endpoint inventory.
+- Added Power ON/OFF and Reset through TargetHub.
+- DD remains server-side; users do not receive DD credentials.
+- Destructive real-board power-cycle qualification remains a manual gate.
+
+
+3.5 Central Agent configuration
+
+Added centrally managed Agent resources:
+
+- signed and versioned desired configuration;
+- immutable history;
+- atomic apply with backup/journal/recovery;
+- status reporting and rollback;
+- private IP/direct tunnel policy;
+- admin UI editor;
+- separation between Hub-managed public metadata and Agent-local secrets/commands.
+
+This allows TargetHub administrators to configure supported network resources from one place instead
+of editing every rig manually.
+
+
+3.6 Browser SSH/Telnet
+
+Implemented and security-reviewed:
+
+- xterm browser terminal;
+- SSH password/private-key auth;
+- Agent-terminated SSH and Telnet;
+- SSH host-key pinning;
+- one-time encrypted credentials;
+- reconnect and generation fencing;
+- explicit close and reservation cleanup;
+- no SSH/Telnet transcript or file download;
+- raw tunnel compatibility preserved.
+
+Validation at the completed release checkpoint:
+
+- Backend: 399 passed, 9 skipped, 1 deselected.
+- Frontend: 83 passed; production build passed.
+- SDK: 29 passed.
+- VS Code extension: 18 passed and compiled.
+- Ruff, strict MkDocs and diff checks passed.
+
+Hardware state:
+
+- RIG-01 and RIG-02 report Agent 0.3.0.
+- RIG-02 can SSH directly to the board on 192.168.2.220:22.
+- Port 23 Telnet was not reachable.
+- Browser SSH reached the Agent but failed host-key fingerprint matching. The pin must be captured
+  machine-readably and reconfigured before real E2E qualification.
+
+
+3.7 Browser FTP/SFTP WIP
+
+The first implementation slice is preserved on wip/browser-file-transfer-handoff:
+
+- FTP and SFTP Agent runtimes;
+- browser file list/upload/download UI;
+- durable FileTransfer model and migration 20261228_02;
+- shared spool volume;
+- global/per-user/per-Agent quotas;
+- one-time download claims;
+- one-time encrypted credentials;
+- cleanup and restart recovery;
+- SFTP root/path controls;
+- FTP explicit plaintext opt-in;
+- tests and rollout docs.
+
+Latest focused snapshot:
+
+- 60 backend transfer/security/compatibility tests passed.
+- 21 frontend transfer/workspace/API tests passed.
+- Build, Ruff and strict docs passed.
+
+One blocker remains:
+
+A malicious or competing SFTP path/symlink can potentially swap the underlying file after validation
+and allow an already-open handle to refer outside the configured root.
+
+Do not deploy, merge or mark complete until this is deterministically reproduced and fixed.
+
+
+3.8 Adoption and access-control position
+
+The accepted TargetHub narrative is:
+
+- TargetHub is the shared front door, reservation and operational control plane.
+- It enforces ownership and access for connections made through TargetHub.
+- It is not an absolute physical firewall against a user with direct board/VLAN/Agent-host access.
+- Hard exclusivity requires private board networks, restricted Agent hosts and firewall/VLAN controls.
+- Teams can adopt TargetHub gradually without immediately rebuilding networking.
+
+A complete team-facing document exists at:
+
+docs/targethub-team-adoption-playbook.md
+
+
+4. What has not been completed
+------------------------------
+
+1. Final SFTP security race fix.
+2. Browser FTP/SFTP Security review, Inspector and Ranger approval.
+3. Real FTP/SFTP hardware/protocol qualification.
+4. Migration 20261228_02 canary deployment.
+5. Browser SSH real-board E2E fingerprint correction and test.
+6. Browser Telnet real-board qualification.
+7. Real deploy/firmware flashing qualification.
+8. J-Link physical wiring/probe qualification.
+9. Generic GDB/Cortex-Debug launch integration in VS Code.
+10. FTP/SFTP SDK and CLI parity.
+11. FTP/SFTP VS Code parity.
+12. Production CI/release evidence and internal image distribution.
+13. Scheduled backups and advanced operational diagnostics.
+14. Strict VLAN/Agent-host separation for hard anti-bypass enforcement.
+
+
+5. Ordered plan to complete TargetHub
+-------------------------------------
+
+5.1 Finish browser FTP/SFTP
+
+1. Reproduce the SFTP outside-root open-handle race.
+2. Bind operations to actual opened-object identity and fail closed if identity cannot be proven.
+3. Add existing-file, missing-upload-leaf, parent-swap and symlink-restore tests.
+4. Run focused and full release validation.
+5. Pass Shield, Inspector and Ranger.
+6. Apply migration 20261228_02 to a canary Hub only.
+7. Qualify one SFTP and one FTP server, then one real rig.
+8. Update the continuation document with evidence.
+
+
+5.2 CLI parity
+
+Add FTP/SFTP:
+
+- open;
+- list;
+- upload;
+- download;
+- close;
+- checksum/state output.
+
+Keep credentials off command-line arguments and output. Preserve existing targethub tunnel workflows.
+
+
+5.3 VS Code and Cortex-Debug
+
+Implement the workflow:
+
+Reserve target
+  -> deploy artifact
+  -> open Agent-backed gdb capability
+  -> TargetHub starts local tunnel to Agent-local J-Link GDB server
+  -> Cortex-Debug launches against the local tunneled port
+  -> debug stop, reservation expiry or extension deactivation tears down the session
+
+Do not replace Cortex-Debug. Integrate with it using TargetHub session/tunnel lifecycle.
+
+
+5.4 Hardware qualification
+
+- STM32/OpenOCD or equivalent deploy/debug target.
+- Real Segger J-Link and supported target wiring.
+- Cortex-Debug launch/stop/reconnect.
+- Browser SSH and Telnet.
+- FTP and SFTP passive/data behavior.
+- DD power with approved test board.
+- Windows and Linux Agent reboot/USB/J-Link behavior.
+
+
+5.5 Strict production access
+
+- Put boards on private rig VLANs.
+- Restrict Agent/gateway hosts to administrators.
+- Block direct laptop-to-board SSH/Telnet/FTP/GDB routes.
+- Keep DD and debugger ports restricted.
+- Use TargetHub as the normal user path.
+- Retain auditable break-glass administration for true emergencies.
+
+
+PART 2 — COPY-PASTE PROMPT FOR THE NEXT AGENT
+==============================================
+
+Continue TargetHub development in a freshly cloned repository.
+
+Repository: omkar-motaghare/TargetHub
+Safe baseline branch: origin/develop at or after 5ea8e4a
+Preserved WIP branch: origin/wip/browser-file-transfer-handoff
+Preserved WIP commit: 599a467
+
+Set up the workspace first:
+
+1. Clone the repository if it is not already present.
+2. Run: git fetch --all --prune
+3. Inspect: git log --oneline -3 origin/develop
+4. Inspect: git log --oneline -3 origin/wip/browser-file-transfer-handoff
+5. Create a continuation branch from the WIP branch:
+   git switch -c work/targethub-browser-transfer origin/wip/browser-file-transfer-handoff
+6. Confirm HEAD begins with or contains commit 599a467.
+
+Do not merge this branch into develop and do not deploy the live Hub yet.
+
+This agent environment is fresh, so do not rely on local Kanban state, shell history, session files,
+prior workspace configuration, or any untracked files from the original machine. The Git repository
+contains the complete handoff. Use repository files as the source of truth.
+
+Read these files before making changes:
+
+- docs/project-continuation-2026-12-28.md
+- docs/operations/rollout-file-transfer.md
+- docs/targethub-team-adoption-playbook.md
+- docs/project-status.md
+- docs/agents/agent-guide.md
+- docs/agents/agent-operations.md
+
+Inspect the WIP FTP/SFTP code and tests:
+
+- backend/app/web/agent/targethub_agent.py
+- backend/app/services/file_transfer_service.py
+- backend/app/services/file_transfer_auth_service.py
+- backend/app/repositories/file_transfer_repository.py
+- backend/app/api/v1/file_transfers.py
+- backend/alembic/versions/20261228_02_add_file_transfers.py
+- backend/tests/test_agent_file_transfer_runtime.py
+- backend/tests/test_file_transfer_api.py
+- backend/tests/test_file_transfer_quotas.py
+- backend/tests/test_file_transfer_recovery.py
+- frontend/src/components/FileTransferPanel.tsx
+
+Project summary:
+
+- TargetHub orchestrates shared embedded hardware through Browser, CLI and VS Code clients, a
+  FastAPI Hub, and Agents installed near the hardware.
+- The intended flow is: reservation -> session -> Agent operation -> fixed target resource.
+- Existing completed capabilities include serial, DD power, deployment, managed Agent configuration,
+  raw tunnels, browser SSH and browser Telnet.
+- RIG-01 and RIG-02 were upgraded to Agent 0.3.0.
+- Live Hub migration head at the last verified deployment is 20261228_01.
+- Browser FTP/SFTP is implemented on the WIP branch, but migration 20261228_02 is not deployed.
+- Do not break or replace existing raw tunnel behavior; advanced SSH/GDB/vendor tools still use it.
+
+Current browser-transfer status:
+
+- Durable transfer model and API exist.
+- Separate FTP and SFTP Agent runtimes exist.
+- Browser list/upload/download UI exists.
+- Shared spool, global/per-user/per-Agent quotas, one-time claims, cleanup and restart recovery exist.
+- Credentials are intended to be one-time and encrypted for the Agent.
+- Latest preserved focused validation: 60 backend tests and 21 frontend tests passed, plus Ruff,
+  TypeScript/Vite build, migration checks and strict MkDocs.
+- One security blocker remains.
+
+First task — fix the remaining SFTP security blocker:
+
+Reproduce deterministically the reported outside-root handle race. A malicious or changing SFTP
+path/symlink can allow an already-open handle to refer outside the configured root after the visible
+path is restored.
+
+Required investigation and implementation:
+
+1. Add a deterministic adversarial test before changing production code.
+2. Cover existing-file downloads, missing upload leaves, parent-directory swaps, symlink swaps,
+   restoration after open, and continued read/write through the opened handle.
+3. Bind the transfer to actual opened-object identity, not only the pathname.
+4. Fail closed when Paramiko/SFTP cannot prove that the opened handle refers to the previously
+   authorized object inside the configured root.
+5. Do not rely on a second pathname normalization after open as proof of handle safety.
+6. Close the channel/session on identity or containment failure.
+7. Preserve upload atomic rename, download checksum, quota, cleanup and one-time behavior.
+
+Then validate:
+
+1. Focused Agent file-transfer, API, quota and recovery tests.
+2. Raw tunnel and browser terminal compatibility tests.
+3. Full backend suite.
+4. Full frontend suite and production build.
+5. Ruff, migration lifecycle, TypeScript and strict MkDocs.
+6. Security review covering:
+   - HTTPS-only transfer callbacks;
+   - FTP plaintext opt-in;
+   - atomic one-time download claims;
+   - quota races;
+   - cancellation tombstones;
+   - SFTP no-follow/open-handle identity.
+7. Run implementation review and final test review before any merge/deploy.
+
+Non-negotiable constraints:
+
+- Browser/user workstation never directly dials private board addresses.
+- Every operation remains reservation/session/owner/Agent/resource bound.
+- Credentials are one-time and never persisted or logged in plaintext.
+- Do not store SSH/Telnet/FTP/SFTP terminal content or file bytes in audit/status logs.
+- SFTP remains confined to its configured root.
+- FTP passive ports remain bounded and explicitly configured.
+- Global, per-user and per-Agent quotas remain atomic and backpressured.
+- Late Agent callbacks must not resurrect cancelled/expired transfers.
+- Raw tunnel, serial, DD power, deploy and browser terminal behavior must not regress.
+
+After Slice 1 is approved:
+
+- Add Python SDK and CLI parity for FTP/SFTP open/list/upload/download/close.
+- Keep credentials out of argv and command output.
+- Add VS Code extension file-transfer workflows.
+- Add Cortex-Debug integration using the existing reservation-bound GDB raw tunnel and artifact deploy
+  workflow; do not replace Cortex-Debug.
+- Intended debug flow:
+  reserve target -> deploy firmware -> open gdb session -> obtain local tunneled port
+  -> launch Cortex-Debug -> terminate tunnel/session on stop, expiry or extension deactivation.
+- Standardize labels as:
+  - SSH Terminal — Browser
+  - Telnet Terminal — Browser
+  - SFTP Files — Browser
+  - FTP Files — Browser
+  - Raw TCP Tunnel — Advanced
+  - Debugger Tunnel — GDB/J-Link
+
+Important operating model:
+
+- TargetHub protects access that flows through TargetHub.
+- Strict anti-bypass operation also requires boards on private VLANs and restricted Agent/gateway hosts
+  with no ordinary-user RDP/SSH/direct network access.
+- Do not claim or assume absolute access control without that network boundary.
+
+Documentation discipline:
+
+- Update docs/project-continuation-2026-12-28.md after each completed slice.
+- Record commit, tests, review result, manual hardware result and remaining blockers.
+- Keep WIP code on the continuation branch until review passes.
+- Preserve develop as the safe baseline.
+- Do not include backups, mail archives, DOCX, presentations, bundle files, generated site output or
+  local lockfiles.
+
+Begin now by verifying the branch state, reading the handoff, and reproducing the SFTP race. Do not
+move to CLI, VS Code or Cortex-Debug until the FTP/SFTP slice is security-approved.
