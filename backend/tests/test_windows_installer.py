@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 INSTALL_PS1 = Path(__file__).resolve().parents[1] / "app" / "web" / "agent" / "install.ps1"
+UPGRADE_PS1 = Path(__file__).resolve().parents[1] / "app" / "web" / "agent" / "upgrade.ps1"
 PWSH = os.environ.get("TARGETHUB_PWSH") or shutil.which("pwsh")
 
 def _pwsh(*args: str) -> subprocess.CompletedProcess:
@@ -95,3 +96,27 @@ def test_installer_downloads_targethub_files_without_system_proxy():
         'Download-TargetHubFile -Uri "$TargetHubUrl/web/agent/targethub_agent.py" -Destination $TempPath'
         in content
     )
+
+
+@pytest.mark.skipif(PWSH is None, reason="PowerShell (pwsh) not installed")
+def test_upgrade_script_parses_without_errors():
+    script = (
+        "$t=$null;$e=$null;"
+        f"[System.Management.Automation.Language.Parser]::ParseFile('{UPGRADE_PS1}',[ref]$t,[ref]$e)|Out-Null;"
+        "$e.Count"
+    )
+    assert _pwsh("-Command", script).stdout.strip() == "0"
+
+
+def test_upgrade_script_preserves_agent_identity_and_updates_terminal_runtime():
+    content = UPGRADE_PS1.read_text(encoding="utf-8")
+    assert "EnrollmentToken" not in content
+    assert "enroll-only" not in content
+    assert "$TargetHubUrl/web/agent/targethub_agent.py" in content
+    assert "ExpectedAgentSha256" in content
+    assert "pyserial==3.5" in content
+    assert "cryptography==44.0.1" in content
+    assert "paramiko==3.5.1" in content
+    assert "Copy-Item -LiteralPath $AgentPath" in content
+    assert "Move-Item -LiteralPath $TempAgent -Destination $AgentPath -Force" in content
+    assert "Start-ScheduledTask -TaskName $Task.TaskName" in content
