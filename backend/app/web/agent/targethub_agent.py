@@ -18,13 +18,16 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
+import ftplib
 import hashlib
 import hmac
+import http.client
 import io
 import ipaddress
 import json
 import logging
 import os
+import posixpath
 import random
 import re
 import shutil
@@ -40,7 +43,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from glob import glob
 from pathlib import Path
 
@@ -97,6 +102,9 @@ DEFAULT_DEPLOY_TIMEOUT = 300
 DEFAULT_TUNNEL_START_TIMEOUT = 10.0
 MAX_TUNNEL_WRITE_BYTES = 65536
 MAX_TELNET_IAC_BUFFER_BYTES = 16384
+MAX_FILE_TRANSFER_BYTES = 512 * 1024 * 1024
+FILE_TRANSFER_CHUNK_BYTES = 1024 * 1024
+FILE_TRANSFER_IDLE_TIMEOUT = 1800.0
 TERMINAL_CONNECT_TIMEOUT = 10.0
 TERMINAL_BUFFER_BYTES = 1024 * 1024
 DEFAULT_GPIO_BASE = "/sys/class/gpio"
@@ -367,7 +375,7 @@ def validate_managed_config(value: object) -> dict:
                     or isinstance(port, bool)
                     or not isinstance(port, int)
                     or not 0 < port < 65536
-                    or protocol not in {"tcp", "ssh", "telnet"}
+                    or protocol not in {"tcp", "ssh", "telnet", "gdb"}
                 ):
                     raise ManagedConfigValidationError("Invalid direct tunnel")
                 if protocol == "ssh":
@@ -389,12 +397,72 @@ def validate_managed_config(value: object) -> dict:
                 _validate_profile_id(metadata["profile_id"])
             else:
                 raise ManagedConfigValidationError("Tunnel metadata is not strict")
+        elif resource_type == "ftp":
+            if set(metadata) == {"profile_id"}:
+                _validate_profile_id(metadata["profile_id"])
+            elif set(metadata) != {
+                "host",
+                "port",
+                "passive_port_min",
+                "passive_port_max",
+                "root",
+            }:
+                raise ManagedConfigValidationError("FTP metadata is not strict")
+            else:
+                _validate_transfer_destination(metadata, "ftp")
+        elif resource_type == "sftp":
+            if set(metadata) == {"profile_id"}:
+                _validate_profile_id(metadata["profile_id"])
+            elif set(metadata) != {"host", "port", "root", "host_key_sha256"}:
+                raise ManagedConfigValidationError("SFTP metadata is not strict")
+            else:
+                _validate_transfer_destination(metadata, "sftp")
+                if not _valid_host_key(metadata.get("host_key_sha256")):
+                    raise ManagedConfigValidationError(
+                        "SFTP requires a SHA256 host-key fingerprint"
+                    )
+                metadata["host_key_sha256"] = _normalize_host_key(
+                    metadata["host_key_sha256"]
+                )
         elif resource_type == "deploy":
             metadata = _strict_keys(metadata, {"profile_id"})
             _validate_profile_id(metadata["profile_id"])
         else:
             raise ManagedConfigValidationError("Unsupported centrally managed resource type")
     return config
+
+
+def _validate_transfer_destination(metadata: dict, protocol: str) -> None:
+    host = metadata.get("host")
+    port = metadata.get("port")
+    root = metadata.get("root")
+    if (
+        not isinstance(host, str)
+        or not host.strip()
+        or len(host) > 255
+        or isinstance(port, bool)
+        or not isinstance(port, int)
+        or not 0 < port < 65536
+        or not isinstance(root, str)
+        or not root.startswith("/")
+        or len(root) > 4096
+        or "\\" in root
+        or "\0" in root
+        or (root != "/" and (root.endswith("/") or "//" in root))
+        or any(part in {".", ".."} for part in root.split("/")[1:] if part)
+    ):
+        raise ManagedConfigValidationError(f"Invalid {protocol.upper()} destination")
+    if protocol == "ftp":
+        minimum = metadata.get("passive_port_min")
+        maximum = metadata.get("passive_port_max")
+        if (
+            isinstance(minimum, bool)
+            or isinstance(maximum, bool)
+            or not isinstance(minimum, int)
+            or not isinstance(maximum, int)
+            or not 0 < minimum <= maximum < 65536
+        ):
+            raise ManagedConfigValidationError("Invalid FTP passive port range")
 
 
 def _validate_profile_id(profile_id: object) -> None:
@@ -499,7 +567,7 @@ def resolve_managed_resources(config: dict, managed: dict | None = None) -> list
             and isinstance(item.get("port"), int)
             and not isinstance(item["port"], bool)
             and 0 < item["port"] < 65536
-            and item.get("protocol") in {"tcp", "ssh", "telnet"}
+            and item.get("protocol") in {"tcp", "ssh", "telnet", "gdb"}
             and (
                 item.get("protocol") != "ssh"
                 or _valid_host_key(item.get("host_key_sha256"))
@@ -514,7 +582,31 @@ def resolve_managed_resources(config: dict, managed: dict | None = None) -> list
                 f"Managed resource key collides with local resource: {key}"
             )
         metadata = resource["metadata"]
-        if metadata.get("protocol") in {"tcp", "ssh", "telnet"}:
+        if resource["resource_type"] in {"ftp", "sftp"} and "profile_id" not in metadata:
+            try:
+                _validate_transfer_destination(metadata, resource["resource_type"])
+                try:
+                    address = ipaddress.ip_address(str(metadata.get("host")))
+                except ValueError:
+                    address = None
+            except ManagedConfigValidationError:
+                raise
+            locally_allowed = bool(
+                address
+                and address.is_private
+                and not address.is_loopback
+                and not address.is_link_local
+                and not address.is_multicast
+            )
+            configured = config.get("managed_file_destinations") or []
+            if configured:
+                locally_allowed = metadata in configured
+            if not locally_allowed:
+                raise ManagedConfigValidationError(
+                    f"Direct {resource['resource_type'].upper()} destination is not locally approved: {key}"
+                )
+            local_metadata = dict(metadata)
+        elif metadata.get("protocol") in {"tcp", "ssh", "telnet", "gdb"}:
             destination = (
                 metadata.get("host"),
                 metadata.get("port"),
@@ -563,7 +655,7 @@ def resolve_managed_resources(config: dict, managed: dict | None = None) -> list
                     for item_key, item_value in profile.items()
                     if item_key != "resource_type"
                 }
-            else:
+            elif resource["resource_type"] == "tunnel":
                 port = profile.get("port")
                 host = profile.get("host")
                 if (
@@ -577,7 +669,7 @@ def resolve_managed_resources(config: dict, managed: dict | None = None) -> list
                         f"Tunnel profile has no local destination: {profile_id}"
                     )
                 protocol = profile.get("protocol", "tcp")
-                if protocol not in {"tcp", "ssh", "telnet"}:
+                if protocol not in {"tcp", "ssh", "telnet", "gdb"}:
                     raise ManagedConfigValidationError(
                         f"Tunnel profile has invalid protocol: {profile_id}"
                     )
@@ -595,6 +687,35 @@ def resolve_managed_resources(config: dict, managed: dict | None = None) -> list
                 if protocol == "ssh":
                     local_metadata["host_key_sha256"] = _normalize_host_key(
                         profile.get("host_key_sha256")
+                    )
+            else:
+                required = (
+                    {"host", "port", "passive_port_min", "passive_port_max", "root"}
+                    if resource["resource_type"] == "ftp"
+                    else {"host", "port", "root", "host_key_sha256"}
+                )
+                if not isinstance(profile, dict) or not required.issubset(profile):
+                    raise ManagedConfigValidationError(
+                        f"{resource['resource_type'].upper()} profile is incomplete: {profile_id}"
+                    )
+                local_metadata = {
+                    item_key: copy.deepcopy(item_value)
+                    for item_key, item_value in profile.items()
+                    if item_key != "resource_type"
+                }
+                try:
+                    _validate_transfer_destination(local_metadata, resource["resource_type"])
+                except ManagedConfigValidationError as exc:
+                    raise ManagedConfigValidationError(
+                        f"{resource['resource_type'].upper()} profile is invalid: {profile_id}"
+                    ) from exc
+                if resource["resource_type"] == "sftp":
+                    if not _valid_host_key(profile.get("host_key_sha256")):
+                        raise ManagedConfigValidationError(
+                            f"SFTP profile has no valid host-key fingerprint: {profile_id}"
+                        )
+                    local_metadata["host_key_sha256"] = _normalize_host_key(
+                        profile["host_key_sha256"]
                     )
         resolved.append(
             {
@@ -637,7 +758,17 @@ def summarize_profiles(config: dict) -> list[dict]:
                 or _valid_host_key(profile.get("host_key_sha256"))
             )
         )
-        if usable_tunnel or usable_deploy:
+        usable_ftp = resource_type == "ftp"
+        usable_sftp = resource_type == "sftp"
+        try:
+            if usable_ftp or usable_sftp:
+                _validate_transfer_destination(profile, resource_type)
+                if usable_sftp and not _valid_host_key(profile.get("host_key_sha256")):
+                    usable_sftp = False
+        except ManagedConfigValidationError:
+            usable_ftp = False
+            usable_sftp = False
+        if usable_tunnel or usable_deploy or usable_ftp or usable_sftp:
             summary.append({"profile_id": profile_id, "resource_type": resource_type})
     return summary[:256]
 
@@ -835,7 +966,18 @@ def discover_resources(config: dict) -> list[dict]:
         )
         for item in managed_resources:
             managed = copy.deepcopy(item)
-            if item["metadata"].get("protocol") in {"tcp", "ssh", "telnet"}:
+            if item["resource_type"] in {"ftp", "sftp"}:
+                keys = ("host", "port")
+                if item["resource_type"] == "ftp":
+                    keys += ("passive_port_min", "passive_port_max")
+                else:
+                    keys += ("host_key_sha256",)
+                managed["metadata"] = {
+                    key: item["metadata"][key]
+                    for key in keys
+                    if key in item["metadata"]
+                }
+            elif item["metadata"].get("protocol") in {"tcp", "ssh", "telnet", "gdb"}:
                 keys = ("host", "port", "protocol")
                 if item["metadata"].get("protocol") == "ssh":
                     keys += ("host_key_sha256",)
@@ -865,8 +1007,12 @@ _PRIVATE_METADATA_KEYS = {
     "api_key",
     "api_key_env",
     "password",
+    "passphrase",
+    "private_key",
+    "username",
     "secret",
     "token",
+    "root",
 }
 
 
@@ -2053,6 +2199,47 @@ def _terminal_auth_body(config: dict, payload: dict) -> dict:
     return auth
 
 
+def _file_auth_body(config: dict, payload: dict) -> dict:
+    if _AESGCM is None or _HKDF is None or _crypto_hashes is None:
+        raise RuntimeError("File authentication support is unavailable")
+    params = payload.get("params") or {}
+    envelope = params.get("auth")
+    if (
+        not isinstance(envelope, dict)
+        or set(envelope) != {"v", "nonce_b64", "ciphertext_b64"}
+        or envelope.get("v") != "1"
+    ):
+        raise ValueError("File authentication envelope is invalid")
+    try:
+        nonce = base64.b64decode(str(envelope["nonce_b64"]), validate=True)
+        ciphertext = base64.b64decode(str(envelope["ciphertext_b64"]), validate=True)
+    except ValueError as exc:
+        raise ValueError("File authentication envelope is invalid") from exc
+    signing_key = _decode_config_key(str(config.get("config_signing_key", "")))
+    key = _HKDF(
+        algorithm=_crypto_hashes.SHA256(),
+        length=32,
+        salt=b"targethub-file-transfer-auth:v1",
+        info=b"file-transfer-auth-key",
+    ).derive(signing_key)
+    protocol = str(payload.get("resource_type", ""))
+    aad = b"\0".join(
+        (
+            b"targethub-file-transfer-auth",
+            b"1",
+            str(config.get("agent_id", "")).encode(),
+            str(payload.get("session_id", "")).encode(),
+            str(payload.get("resource_id", "")).encode(),
+            protocol.encode(),
+        )
+    )
+    plaintext = _AESGCM(key).decrypt(nonce, ciphertext, aad)
+    auth = json.loads(plaintext.decode("utf-8"))
+    if not isinstance(auth, dict):
+        raise ValueError("File authentication envelope is invalid")
+    return auth
+
+
 class TerminalChannel(SerialChannel):
     def __init__(
         self,
@@ -3117,6 +3304,768 @@ class DeployRuntime:
 # --------------------------------------------------------------------------- dispatch
 
 
+def _validate_file_path(path: object) -> str:
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or len(path) > 4096
+        or "\0" in path
+        or "\\" in path
+        or (path != "/" and (path.endswith("/") or "//" in path))
+        or any(part in {".", ".."} for part in path.split("/")[1:] if part)
+    ):
+        raise ValueError("File path is invalid")
+    return path
+
+
+def _remote_file_path(root: object, path: object) -> str:
+    safe_root = _validate_file_path(root)
+    safe_path = _validate_file_path(path)
+    remote = posixpath.normpath(posixpath.join(safe_root, safe_path.lstrip("/")))
+    if safe_root == "/":
+        if not remote.startswith("/"):
+            raise ValueError("File path escapes the configured root")
+        return remote
+    if remote != safe_root and not remote.startswith(safe_root + "/"):
+        raise ValueError("File path escapes the configured root")
+    return remote
+
+
+def _transfer_opener(config: dict, url: str):
+    parsed = urllib.parse.urlsplit(url)
+    hub = urllib.parse.urlsplit(str(config.get("targethub_url", "")))
+    if (
+        parsed.scheme != "https"
+        or hub.scheme != "https"
+        or parsed.netloc != hub.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError("Transfer callback requires the configured HTTPS TargetHub")
+    handlers = [
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=_ssl_context),
+    ]
+    return urllib.request.build_opener(*handlers)
+
+
+def _transfer_request(
+    config: dict, url: str, *, method: str, data=None, content_type: str | None = None
+):
+    headers = {
+        "Authorization": f"Bearer {config['credential']}",
+        "User-Agent": f"targethub-agent/{AGENT_VERSION}",
+    }
+    if content_type:
+        headers["Content-Type"] = content_type
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        return _transfer_opener(config, url).open(request, timeout=DEFAULT_REQUEST_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        exc.read()
+        raise RuntimeError(f"TargetHub transfer request failed ({exc.code})") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Unable to reach TargetHub transfer endpoint: {exc.reason}") from exc
+
+
+def _reserve_download_sink(config: dict, url: str, size_bytes: int) -> None:
+    if size_bytes < 0 or size_bytes > MAX_FILE_TRANSFER_BYTES:
+        raise ValueError("Remote file size is outside the transfer limit")
+    body = json.dumps({"size_bytes": size_bytes}).encode()
+    with _transfer_request(
+        config, url, method="POST", data=body, content_type="application/json"
+    ) as response:
+        response.read()
+
+
+class _StreamingSink:
+    def __init__(self, config: dict, url: str, size_bytes: int) -> None:
+        parsed = urllib.parse.urlsplit(url)
+        hub = urllib.parse.urlsplit(str(config.get("targethub_url", "")))
+        if (
+            parsed.scheme != "https"
+            or hub.scheme != "https"
+            or parsed.netloc != hub.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError("Transfer callback requires the configured HTTPS TargetHub")
+        port = parsed.port or 443
+        self.connection = http.client.HTTPSConnection(
+            parsed.hostname, port, context=_ssl_context, timeout=DEFAULT_REQUEST_TIMEOUT
+        )
+        self.connection.putrequest(
+            "PUT", urllib.parse.urlunsplit(("", "", parsed.path, parsed.query, ""))
+        )
+        self.connection.putheader("Authorization", f"Bearer {config['credential']}")
+        self.connection.putheader("Content-Type", "application/octet-stream")
+        self.connection.putheader("Content-Length", str(size_bytes))
+        self.connection.putheader("User-Agent", f"targethub-agent/{AGENT_VERSION}")
+        self.connection.endheaders()
+        self.finished = False
+        self.size_bytes = size_bytes
+        self.sent_bytes = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, _exc_type, _exc, _traceback):
+        self.connection.close()
+
+    def write(self, chunk: bytes) -> int:
+        if not chunk:
+            return 0
+        if self.sent_bytes + len(chunk) > self.size_bytes:
+            raise ValueError("Transfer sink write exceeds the reserved size")
+        self.connection.send(chunk)
+        self.sent_bytes += len(chunk)
+        return len(chunk)
+
+    def finish(self) -> dict:
+        if self.finished:
+            raise RuntimeError("Transfer sink is already finished")
+        if self.sent_bytes != self.size_bytes:
+            raise ValueError("Transfer sink write is shorter than the reserved size")
+        self.finished = True
+        response = self.connection.getresponse()
+        body = response.read()
+        if response.status // 100 != 2:
+            raise RuntimeError(f"TargetHub transfer sink failed ({response.status})")
+        return json.loads(body.decode() or "{}")
+
+
+class _HashingReader:
+    def __init__(self, stream):
+        self.stream = stream
+        self.size = 0
+        self.digest = hashlib.sha256()
+
+    def read(self, size=-1):
+        chunk = self.stream.read(min(size, FILE_TRANSFER_CHUNK_BYTES) if size > 0 else FILE_TRANSFER_CHUNK_BYTES)
+        if chunk:
+            self.size += len(chunk)
+            if self.size > MAX_FILE_TRANSFER_BYTES:
+                raise ValueError("Transfer exceeds the Agent file limit")
+            self.digest.update(chunk)
+        return chunk
+
+    def hexdigest(self) -> str:
+        return self.digest.hexdigest()
+
+
+class _FtpChannel:
+    def __init__(
+        self,
+        session_id: str,
+        client: ftplib.FTP,
+        destination: tuple[str, int, int, int, str],
+    ) -> None:
+        self.session_id = session_id
+        self.client = client
+        self.destination = destination
+        self.root = destination[4]
+        self.last_used = time.monotonic()
+
+    def close(self) -> None:
+        try:
+            self.client.quit()
+        except Exception:  # noqa: BLE001 - close must always release sockets
+            try:
+                self.client.close()
+            except Exception:  # noqa: BLE001 - already closed
+                pass
+
+
+class FtpRuntime:
+    """Passive-only FTP runtime. It is intentionally independent of SFTP."""
+
+    def __init__(self, idle_timeout: float = FILE_TRANSFER_IDLE_TIMEOUT) -> None:
+        self.idle_timeout = idle_timeout
+        self._channels: dict[str, _FtpChannel] = {}
+        self._locks_guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+
+    def _lock(self, resource_id: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks.setdefault(resource_id, threading.Lock())
+
+    @staticmethod
+    def _destination(metadata: dict) -> tuple[str, int, int, int, str]:
+        try:
+            _validate_transfer_destination(metadata, "ftp")
+            return (
+                metadata["host"],
+                int(metadata["port"]),
+                int(metadata["passive_port_min"]),
+                int(metadata["passive_port_max"]),
+                str(metadata["root"]),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("FTP resource metadata is invalid") from exc
+
+    def _open(self, config: dict, payload: dict, metadata: dict) -> dict:
+        if config.get("allow_ftp_plaintext_insecure") is not True:
+            return {
+                "success": False,
+                "message": "Agent-managed FTP requires explicit allow_ftp_plaintext_insecure",
+            }
+        session_id = str(payload.get("session_id", ""))
+        resource_id = str(payload.get("resource_id", ""))
+        if not session_id or not resource_id:
+            return {"success": False, "message": "FTP operation lacks session binding"}
+        existing = self._channels.get(resource_id)
+        if existing is not None and existing.session_id == session_id:
+            existing.last_used = time.monotonic()
+            return {"success": True, "message": "FTP connection already open", "data": {"root": "/"}}
+        if existing is not None:
+            self._channels.pop(resource_id)
+            existing.close()
+        destination = self._destination(metadata)
+        host, port, passive_min, passive_max, root = destination
+        auth = _file_auth_body(config, payload)
+        (payload.get("params") or {}).pop("auth", None)
+        client = ftplib.FTP()
+        client.connect(host, port, timeout=15)
+        client.set_pasv(True)
+        control_host = client.sock.getpeername()[0]
+        original_makepasv = client.makepasv
+
+        def bounded_pasv():
+            data_host, data_port = original_makepasv()
+            if data_host != control_host:
+                raise OSError("FTP passive endpoint host changed")
+            if not passive_min <= data_port <= passive_max:
+                raise OSError("FTP passive endpoint is outside the allowlisted range")
+            return data_host, data_port
+
+        client.makepasv = bounded_pasv
+        try:
+            client.login(str(auth["username"]), str(auth.pop("password")))
+            auth.clear()
+            client.cwd(root)
+            self._channels[resource_id] = _FtpChannel(session_id, client, destination)
+        except Exception:
+            auth.clear()
+            client.close()
+            raise
+        return {"success": True, "message": "FTP connection opened", "data": {"root": "/"}}
+
+    def _close(self, resource_id: str, session_id: str) -> dict:
+        channel = self._channels.get(resource_id)
+        if channel is None or channel.session_id != session_id:
+            return {"success": True, "message": "FTP connection already closed"}
+        self._channels.pop(resource_id)
+        channel.close()
+        return {"success": True, "message": "FTP connection closed"}
+
+    def execute(self, config: dict, payload: dict, metadata: dict) -> dict:
+        operation = str(payload.get("operation", "")).strip().lower()
+        resource_id = str(payload.get("resource_id", ""))
+        session_id = str(payload.get("session_id", ""))
+        with self._lock(resource_id):
+            if operation == "open":
+                return self._open(config, payload, metadata)
+            if operation == "close":
+                return self._close(resource_id, session_id)
+            channel = self._channels.get(resource_id)
+            if channel is None or channel.session_id != session_id:
+                return {"success": False, "message": "FTP connection is not open"}
+            if self._destination(metadata) != channel.destination:
+                self._channels.pop(resource_id, None)
+                channel.close()
+                return {"success": False, "message": "FTP resource changed; reconnect required"}
+            channel.last_used = time.monotonic()
+            params = payload.get("params") or {}
+            try:
+                if operation == "list":
+                    return self._list(channel, str(params.get("path", "/")))
+                if operation == "upload":
+                    return self._upload(config, channel, params)
+                if operation == "download":
+                    return self._download(config, channel, params)
+            except (OSError, ftplib.Error, RuntimeError, ValueError) as exc:
+                self._channels.pop(resource_id, None)
+                channel.close()
+                return {"success": False, "message": f"FTP operation failed: {exc.__class__.__name__}"}
+        return {"success": False, "message": f"Unsupported FTP operation '{operation}'"}
+
+    @staticmethod
+    def _list(channel: _FtpChannel, requested: str) -> dict:
+        remote = _remote_file_path(channel.root, requested)
+        entries = []
+        try:
+            listing = channel.client.mlsd(remote)
+            for name, facts in listing:
+                if len(entries) >= 1000:
+                    return {"success": True, "message": "FTP listing truncated", "data": {"entries": entries, "truncated": True}}
+                if name in {"", ".", ".."} or "/" in name or "\\" in name:
+                    continue
+                entries.append(
+                    {
+                        "name": name,
+                        "path": posixpath.join(requested, name).replace("//", "/"),
+                        "kind": "directory" if facts.get("type") in {"dir", "cdir"} else "file",
+                        "size_bytes": int(facts["size"]) if facts.get("size", "").isdigit() else None,
+                        "modified_at": None,
+                    }
+                )
+        except (ftplib.error_perm, AttributeError):
+            for name in channel.client.nlst(remote)[:1001]:
+                base = posixpath.basename(name)
+                if not base or base in {".", ".."}:
+                    continue
+                entries.append(
+                    {
+                        "name": base,
+                        "path": posixpath.join(requested, base).replace("//", "/"),
+                        "kind": "file",
+                        "size_bytes": None,
+                        "modified_at": None,
+                    }
+                )
+        return {"success": True, "message": "FTP directory listed", "data": {"entries": entries[:1000], "truncated": len(entries) > 1000}}
+
+    @staticmethod
+    def _upload(config: dict, channel: _FtpChannel, params: dict) -> dict:
+        remote = _remote_file_path(channel.root, params.get("path"))
+        expected = int(params.get("size_bytes"))
+        checksum = str(params.get("sha256", "")).lower()
+        with _transfer_request(config, str(params.get("source_url")), method="GET") as response:
+            reader = _HashingReader(response)
+            channel.client.storbinary(
+                f"STOR {remote}",
+                reader,
+                blocksize=FILE_TRANSFER_CHUNK_BYTES,
+            )
+        if reader.size != expected or reader.hexdigest() != checksum:
+            raise ValueError("FTP upload checksum or length mismatch")
+        return {
+            "success": True,
+            "message": "FTP upload completed",
+            "data": {"path": str(params.get("path")), "bytes": reader.size, "sha256": reader.hexdigest()},
+        }
+
+    @staticmethod
+    def _download(config: dict, channel: _FtpChannel, params: dict) -> dict:
+        remote = _remote_file_path(channel.root, params.get("path"))
+        size = channel.client.size(remote)
+        if not isinstance(size, int):
+            raise ValueError("FTP server did not provide a bounded remote size")
+        _reserve_download_sink(config, str(params.get("sink_url")), size)
+        digest = hashlib.sha256()
+        actual = 0
+        with _StreamingSink(config, str(params.get("sink_url")), size) as sink:
+            def receive(chunk: bytes) -> None:
+                nonlocal actual
+                actual += len(chunk)
+                if actual > MAX_FILE_TRANSFER_BYTES:
+                    raise ValueError("FTP download exceeds the Agent limit")
+                digest.update(chunk)
+                sink.write(chunk)
+
+            channel.client.retrbinary(
+                f"RETR {remote}", receive, blocksize=FILE_TRANSFER_CHUNK_BYTES
+            )
+            if actual != size:
+                raise ValueError("FTP download length changed")
+            sink_result = sink.finish()
+        if sink_result.get("sha256") != digest.hexdigest():
+            raise ValueError("FTP download sink checksum mismatch")
+        return {
+            "success": True,
+            "message": "FTP download completed",
+            "data": {"path": str(params.get("path")), "bytes": size, "sha256": digest.hexdigest()},
+        }
+
+    def reap_idle(self) -> None:
+        now = time.monotonic()
+        with self._locks_guard:
+            entries = list(self._channels.items())
+        for resource_id, channel in entries:
+            if channel.last_used + self.idle_timeout > now:
+                continue
+            with self._lock(resource_id):
+                if self._channels.get(resource_id) is channel:
+                    self._channels.pop(resource_id)
+                    channel.close()
+
+    def close_all(self) -> None:
+        channels = list(self._channels.values())
+        self._channels.clear()
+        for channel in channels:
+            channel.close()
+
+
+class _PinnedHostKeyPolicy(_paramiko.MissingHostKeyPolicy if _paramiko else object):
+    def __init__(self, fingerprint: str) -> None:
+        self.fingerprint = fingerprint
+
+    def missing_host_key(self, client, hostname, key) -> None:
+        actual = "SHA256:" + base64.urlsafe_b64encode(
+            hashlib.sha256(key.asbytes()).digest()
+        ).rstrip(b"=").decode()
+        if not hmac.compare_digest(actual, self.fingerprint):
+            raise RuntimeError("SFTP host key does not match the pinned fingerprint")
+
+
+class _SftpChannel:
+    def __init__(self, session_id: str, client, sftp, root: str) -> None:
+        self.session_id = session_id
+        self.client = client
+        self.sftp = sftp
+        self.root = root
+        self.last_used = time.monotonic()
+
+    def close(self) -> None:
+        for item in (self.sftp, self.client):
+            try:
+                item.close()
+            except Exception:  # noqa: BLE001 - idempotent cleanup
+                pass
+
+
+class SftpRuntime:
+    """Root- and symlink-confined Paramiko SFTP runtime."""
+
+    def __init__(self, idle_timeout: float = FILE_TRANSFER_IDLE_TIMEOUT) -> None:
+        if _paramiko is None:
+            self.available = False
+        else:
+            self.available = True
+        self.idle_timeout = idle_timeout
+        self._channels: dict[str, _SftpChannel] = {}
+        self._locks_guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+
+    def _lock(self, resource_id: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks.setdefault(resource_id, threading.Lock())
+
+    @staticmethod
+    def _destination(metadata: dict) -> tuple[str, int, str, str]:
+        try:
+            _validate_transfer_destination(metadata, "sftp")
+            fingerprint = _normalize_host_key(metadata["host_key_sha256"])
+            return (
+                metadata["host"],
+                int(metadata["port"]),
+                str(metadata["root"]),
+                fingerprint,
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("SFTP resource metadata is invalid") from exc
+
+    @staticmethod
+    def _private_key(value: str, passphrase: str):
+        stream = io.StringIO(value)
+        try:
+            for name in ("RSAKey", "ECDSAKey", "Ed25519Key", "DSSKey"):
+                key_type = getattr(_paramiko, name, None)
+                if key_type is None:
+                    continue
+                stream.seek(0)
+                try:
+                    return key_type.from_private_key(stream, password=passphrase or None)
+                except Exception:  # noqa: BLE001 - try the next supported key type
+                    continue
+        finally:
+            stream.close()
+        raise ValueError("SFTP private key is not supported")
+
+    def _open(self, config: dict, payload: dict, metadata: dict) -> dict:
+        if not self.available:
+            return {"success": False, "message": "Paramiko is required for SFTP"}
+        session_id = str(payload.get("session_id", ""))
+        resource_id = str(payload.get("resource_id", ""))
+        existing = self._channels.get(resource_id)
+        if existing is not None and existing.session_id == session_id:
+            existing.last_used = time.monotonic()
+            return {"success": True, "message": "SFTP connection already open", "data": {"root": "/"}}
+        if existing is not None:
+            self._channels.pop(resource_id)
+            existing.close()
+        host, port, root, fingerprint = self._destination(metadata)
+        auth = _file_auth_body(config, payload)
+        (payload.get("params") or {}).pop("auth", None)
+        client = _paramiko.SSHClient()
+        client.set_missing_host_key_policy(_PinnedHostKeyPolicy(fingerprint))
+        key = None
+        password = None
+        private_key = None
+        passphrase = ""
+        try:
+            kwargs = {
+                "hostname": host,
+                "port": port,
+                "username": auth["username"],
+                "timeout": 10,
+                "banner_timeout": 10,
+                "auth_timeout": 10,
+                "look_for_keys": False,
+                "allow_agent": False,
+            }
+            password = auth.pop("password", None)
+            private_key = auth.pop("private_key", None)
+            passphrase = auth.pop("passphrase", "")
+            auth.clear()
+            if password is not None:
+                kwargs["password"] = password
+            elif private_key is not None:
+                key = self._private_key(private_key, passphrase)
+                kwargs["pkey"] = key
+            client.connect(**kwargs)
+            sftp = client.open_sftp()
+            resolved_root = self._resolve_sftp_path(sftp, root, root, directory=True)
+            self._channels[resource_id] = _SftpChannel(
+                session_id, client, sftp, resolved_root
+            )
+            return {"success": True, "message": "SFTP connection opened", "data": {"root": "/"}}
+        except Exception:
+            client.close()
+            raise
+        finally:
+            auth.clear()
+            key = None
+            password = None
+            private_key = None
+            passphrase = ""
+
+    @staticmethod
+    def _assert_sftp_path(sftp, remote: str, *, directory: bool, allow_missing_leaf=False) -> None:
+        parts = [part for part in remote.split("/") if part]
+        current = "/"
+        for index, part in enumerate(parts):
+            current = posixpath.join(current, part)
+            leaf = index == len(parts) - 1
+            try:
+                attributes = sftp.lstat(current)
+            except FileNotFoundError:
+                if allow_missing_leaf and leaf:
+                    return
+                raise ValueError("SFTP path does not exist")
+            if stat.S_ISLNK(attributes.st_mode):
+                raise ValueError("SFTP symlinks are not allowed")
+            if not leaf and not stat.S_ISDIR(attributes.st_mode):
+                raise ValueError("SFTP path component is not a directory")
+            if leaf and directory and not stat.S_ISDIR(attributes.st_mode):
+                raise ValueError("SFTP path is not a directory")
+            if leaf and not directory and stat.S_ISDIR(attributes.st_mode):
+                raise ValueError("SFTP path is not a file")
+
+    @classmethod
+    def _resolve_sftp_path(
+        cls,
+        sftp,
+        root: str,
+        remote: str,
+        *,
+        directory: bool,
+        allow_missing_leaf: bool = False,
+    ) -> str:
+        canonical_root = str(sftp.normalize(root))
+        if canonical_root != root:
+            cls._assert_sftp_path(sftp, canonical_root, directory=True)
+        cls._assert_sftp_path(
+            sftp,
+            remote,
+            directory=directory,
+            allow_missing_leaf=allow_missing_leaf,
+        )
+        try:
+            resolved = str(sftp.normalize(remote))
+        except OSError:
+            if not allow_missing_leaf:
+                raise
+            resolved = posixpath.normpath(remote)
+        if resolved != posixpath.normpath(remote):
+            raise ValueError("SFTP symlink resolution is not allowed")
+        if resolved != canonical_root and not resolved.startswith(canonical_root + "/"):
+            raise ValueError("SFTP path escapes the configured root")
+        return resolved
+
+    @staticmethod
+    def _same_sftp_object(before, after) -> bool:
+        return (
+            stat.S_IFMT(before.st_mode) == stat.S_IFMT(after.st_mode)
+            and getattr(before, "st_uid", None) == getattr(after, "st_uid", None)
+            and getattr(before, "st_gid", None) == getattr(after, "st_gid", None)
+            and getattr(before, "st_size", None) == getattr(after, "st_size", None)
+            and getattr(before, "st_mtime", None) == getattr(after, "st_mtime", None)
+            and getattr(before, "st_ino", None) == getattr(after, "st_ino", None)
+        )
+
+    @classmethod
+    def _open_sftp_file(cls, sftp, remote: str, mode: str, attributes):
+        handle = sftp.open(remote, mode)
+        try:
+            if not cls._same_sftp_object(attributes, handle.stat()):
+                raise ValueError("SFTP path changed during open")
+            current = sftp.lstat(remote)
+            if stat.S_ISLNK(current.st_mode) or not cls._same_sftp_object(
+                attributes, current
+            ):
+                raise ValueError("SFTP symlink escape detected during open")
+            if str(sftp.normalize(remote)) != posixpath.normpath(remote):
+                raise ValueError("SFTP symlink escape detected during open")
+            return handle
+        except Exception:
+            handle.close()
+            raise
+
+    def execute(self, config: dict, payload: dict, metadata: dict) -> dict:
+        operation = str(payload.get("operation", "")).strip().lower()
+        resource_id = str(payload.get("resource_id", ""))
+        session_id = str(payload.get("session_id", ""))
+        with self._lock(resource_id):
+            if operation == "open":
+                return self._open(config, payload, metadata)
+            if operation == "close":
+                channel = self._channels.get(resource_id)
+                if channel is not None and channel.session_id == session_id:
+                    self._channels.pop(resource_id)
+                    channel.close()
+                return {"success": True, "message": "SFTP connection closed"}
+            channel = self._channels.get(resource_id)
+            if channel is None or channel.session_id != session_id:
+                return {"success": False, "message": "SFTP connection is not open"}
+            channel.last_used = time.monotonic()
+            params = payload.get("params") or {}
+            try:
+                if operation == "list":
+                    return self._list(channel, str(params.get("path", "/")))
+                if operation == "upload":
+                    return self._upload(config, channel, params)
+                if operation == "download":
+                    return self._download(config, channel, params)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._channels.pop(resource_id, None)
+                channel.close()
+                return {"success": False, "message": f"SFTP operation failed: {exc.__class__.__name__}"}
+        return {"success": False, "message": f"Unsupported SFTP operation '{operation}'"}
+
+    def _list(self, channel: _SftpChannel, requested: str) -> dict:
+        remote = _remote_file_path(channel.root, requested)
+        remote = self._resolve_sftp_path(
+            channel.sftp, channel.root, remote, directory=True
+        )
+        attributes = channel.sftp.listdir_attr(remote)
+        entries = []
+        for item in attributes[:1000]:
+            if item.filename in {"", ".", ".."} or "/" in item.filename or "\\" in item.filename:
+                continue
+            mode = item.st_mode
+            if stat.S_ISLNK(mode):
+                continue
+            entries.append(
+                {
+                    "name": item.filename,
+                    "path": posixpath.join(requested, item.filename).replace("//", "/"),
+                    "kind": "directory" if stat.S_ISDIR(mode) else "file",
+                    "size_bytes": int(item.st_size) if stat.S_ISREG(mode) else None,
+                    "modified_at": datetime.fromtimestamp(int(item.st_mtime), UTC).isoformat()
+                    if item.st_mtime is not None
+                    else None,
+                }
+            )
+        return {"success": True, "message": "SFTP directory listed", "data": {"entries": entries, "truncated": len(attributes) > 1000}}
+
+    def _upload(self, config: dict, channel: _SftpChannel, params: dict) -> dict:
+        remote = _remote_file_path(channel.root, params.get("path"))
+        parent = posixpath.dirname(remote)
+        parent = self._resolve_sftp_path(
+            channel.sftp, channel.root, parent, directory=True
+        )
+        remote = posixpath.join(parent, posixpath.basename(remote))
+        temporary = f".targethub-{uuid.uuid4().hex}.part"
+        temporary = posixpath.join(parent, temporary)
+        self._assert_sftp_path(
+            channel.sftp, remote, directory=False, allow_missing_leaf=True
+        )
+        expected = int(params.get("size_bytes"))
+        checksum = str(params.get("sha256", "")).lower()
+        try:
+            with _transfer_request(
+                config, str(params.get("source_url")), method="GET"
+            ) as response:
+                reader = _HashingReader(response)
+                with channel.sftp.open(temporary, "xb") as destination:
+                    opened = channel.sftp.lstat(temporary)
+                    if not stat.S_ISREG(opened.st_mode):
+                        raise ValueError("SFTP upload did not create a regular file")
+                    self._assert_sftp_path(
+                        channel.sftp, parent, directory=True
+                    )
+                    while chunk := reader.read(FILE_TRANSFER_CHUNK_BYTES):
+                        destination.write(chunk)
+            if reader.size != expected or reader.hexdigest() != checksum:
+                raise ValueError("SFTP upload checksum or length mismatch")
+            current_parent = self._resolve_sftp_path(
+                channel.sftp, channel.root, parent, directory=True
+            )
+            if current_parent != parent:
+                raise ValueError("SFTP path changed during upload")
+            channel.sftp.posix_rename(temporary, remote)
+        except Exception:
+            try:
+                channel.sftp.remove(temporary)
+            except OSError:
+                pass
+            raise
+        return {
+            "success": True,
+            "message": "SFTP upload completed",
+            "data": {"path": str(params.get("path")), "bytes": reader.size, "sha256": reader.hexdigest()},
+        }
+
+    def _download(self, config: dict, channel: _SftpChannel, params: dict) -> dict:
+        remote = _remote_file_path(channel.root, params.get("path"))
+        remote = self._resolve_sftp_path(
+            channel.sftp, channel.root, remote, directory=False
+        )
+        attributes = channel.sftp.lstat(remote)
+        size = int(attributes.st_size)
+        if not stat.S_ISREG(attributes.st_mode):
+            raise ValueError("SFTP download is not a regular file")
+        _reserve_download_sink(config, str(params.get("sink_url")), size)
+        digest = hashlib.sha256()
+        actual = 0
+        with self._open_sftp_file(channel.sftp, remote, "rb", attributes) as source, _StreamingSink(
+            config, str(params.get("sink_url")), size
+        ) as sink:
+            while chunk := source.read(FILE_TRANSFER_CHUNK_BYTES):
+                actual += len(chunk)
+                if actual > MAX_FILE_TRANSFER_BYTES:
+                    raise ValueError("SFTP download exceeds the Agent limit")
+                digest.update(chunk)
+                sink.write(chunk)
+            if actual != size:
+                raise ValueError("SFTP download length changed")
+            sink_result = sink.finish()
+        if sink_result.get("sha256") != digest.hexdigest():
+            raise ValueError("SFTP download sink checksum mismatch")
+        return {
+            "success": True,
+            "message": "SFTP download completed",
+            "data": {"path": str(params.get("path")), "bytes": size, "sha256": digest.hexdigest()},
+        }
+
+    def reap_idle(self) -> None:
+        now = time.monotonic()
+        for resource_id, channel in list(self._channels.items()):
+            if channel.last_used + self.idle_timeout > now:
+                continue
+            with self._lock(resource_id):
+                if self._channels.get(resource_id) is channel:
+                    self._channels.pop(resource_id)
+                    channel.close()
+
+    def close_all(self) -> None:
+        channels = list(self._channels.values())
+        self._channels.clear()
+        for channel in channels:
+            channel.close()
+
+
 class OperationRouter:
     """Dispatch hub operations to the runtime for their resource type."""
 
@@ -3134,6 +4083,12 @@ class OperationRouter:
         )
         self.terminal = TerminalRuntime(
             idle_timeout=float(config.get("terminal_idle_timeout", DEFAULT_TERMINAL_IDLE_TIMEOUT))
+        )
+        self.ftp = FtpRuntime(
+            idle_timeout=float(config.get("file_transfer_idle_timeout", FILE_TRANSFER_IDLE_TIMEOUT))
+        )
+        self.sftp = SftpRuntime(
+            idle_timeout=float(config.get("file_transfer_idle_timeout", FILE_TRANSFER_IDLE_TIMEOUT))
         )
         self.deploy = DeployRuntime()
         self._resource_locks: dict[str, threading.Lock] = {}
@@ -3189,6 +4144,12 @@ class OperationRouter:
         params = payload.get("params") or {}
         if resource_type == "serial":
             return self.serial.execute(payload)
+        if resource_type in {"ftp", "sftp"}:
+            metadata = self._local_metadata(str(payload.get("resource_key", "")))
+            if metadata is None:
+                return {"success": False, "message": "Resource is not configured on this Agent"}
+            with self._lock_for(f"{resource_type}:{payload.get('resource_key', '')}"):
+                return getattr(self, resource_type).execute(self.config, payload, metadata)
         if resource_type == "tunnel":
             metadata = self._local_metadata(str(payload.get("resource_key", "")))
             if metadata is None:
@@ -3221,7 +4182,16 @@ def run_operation(config: dict, router: OperationRouter, operation: dict, reques
         try:
             execution = router.execute(operation)
         except Exception as exc:  # noqa: BLE001 - report instead of letting the hub time out
-            execution = {"success": False, "message": f"Agent error: {exc.__class__.__name__}: {exc}"}
+            if operation.get("resource_type") in {"ftp", "sftp"}:
+                execution = {
+                    "success": False,
+                    "message": f"Agent file operation failed: {exc.__class__.__name__}",
+                }
+            else:
+                execution = {
+                    "success": False,
+                    "message": f"Agent error: {exc.__class__.__name__}: {exc}",
+                }
         complete_operation(
             config,
             operation_id=str(operation["id"]),
@@ -3293,7 +4263,7 @@ class AgentLoop:
 
     def maintenance_loop(self) -> None:
         while not _stop.is_set():
-            for name in ("serial", "tunnel", "terminal"):
+            for name in ("serial", "tunnel", "terminal", "ftp", "sftp"):
                 try:
                     getattr(self.router, name).reap_idle()
                 except Exception as exc:  # noqa: BLE001 - keep the remaining runtimes safe
@@ -3458,6 +4428,8 @@ def main() -> int:
         router.serial.close_all()
         router.tunnel.close_all()
         router.terminal.close_all()
+        router.ftp.close_all()
+        router.sftp.close_all()
     log.info("TargetHub Agent stopped")
     return 0
 

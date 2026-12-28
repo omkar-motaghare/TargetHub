@@ -15,10 +15,13 @@ class AgentOperationRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def create(self, entry: AgentOperation) -> AgentOperation:
+    def create(self, entry: AgentOperation, *, commit: bool = True) -> AgentOperation:
         self.db.add(entry)
-        self.db.commit()
-        self.db.refresh(entry)
+        if commit:
+            self.db.commit()
+            self.db.refresh(entry)
+        else:
+            self.db.flush(objects=[entry])
         return entry
 
     def get(self, operation_id: str) -> AgentOperation | None:
@@ -81,9 +84,14 @@ class AgentOperationRepository:
             dispatch_params = deepcopy(operation.params or {})
             consume_auth = (
                 operation.operation == "open"
-                and dispatch_params.get("protocol") == "ssh"
-                and not dispatch_params.get("resume")
                 and "auth" in dispatch_params
+                and (
+                    (
+                        dispatch_params.get("protocol") == "ssh"
+                        and not dispatch_params.get("resume")
+                    )
+                    or dispatch_params.get("transport") == "file"
+                )
             )
             persisted_params = (
                 {key: value for key, value in dispatch_params.items() if key != "auth"}
@@ -107,6 +115,7 @@ class AgentOperationRepository:
                 dispatch = self.get(operation.id)
                 if dispatch is not None and consume_auth:
                     set_committed_value(dispatch, "params", dispatch_params)
+                    setattr(dispatch, "_one_time_auth_consumed", True)
                 return dispatch
         return None
 
@@ -149,7 +158,7 @@ class AgentOperationRepository:
             )
         )
         terminal_sessions = select(TargetSession.id).where(
-            TargetSession.capability_type.in_(("ssh", "telnet"))
+            TargetSession.capability_type.in_(("ssh", "telnet", "ftp", "sftp"))
         )
         self.db.execute(
             update(AgentOperation)

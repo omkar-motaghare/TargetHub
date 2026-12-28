@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 
 import SerialConsole from '../components/SerialConsole'
 import TerminalConsole from '../components/TerminalConsole'
+import FileTransferPanel from '../components/FileTransferPanel'
 import Toast from '../components/Toast'
 import {
   closeSession,
@@ -364,8 +365,9 @@ export default function SessionWorkspace() {
       )}
       {active && (kind === 'power' || kind === 'reset') && <PowerPanel sessionId={session.id} operations={operations} log={addLog} />}
       {active && kind === 'deploy' && <DeployPanel sessionId={session.id} log={addLog} />}
-      {active && kind === 'tunnel' && <TunnelPanel sessionId={session.id} />}
-      {active && !['serial', 'power', 'reset', 'deploy', 'tunnel', 'ssh', 'telnet'].includes(kind) && (
+      {active && (kind === 'tunnel' || kind === 'gdb') && <TunnelPanel sessionId={session.id} />}
+      {active && (kind === 'ftp' || kind === 'sftp') && <FileTransferPanel sessionId={session.id} protocol={kind} />}
+      {active && !['serial', 'power', 'reset', 'deploy', 'tunnel', 'gdb', 'ssh', 'telnet', 'ftp', 'sftp'].includes(kind) && (
         <section className="card">
           <h3 style={{ marginTop: 0 }}>Operations</h3>
           <div className="toolbar">

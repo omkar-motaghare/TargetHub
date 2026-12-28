@@ -87,7 +87,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
   }
 
   const profiles = state?.profiles || agent.profiles || []
-  const availableProfiles = (resourceType: 'tunnel' | 'deploy') =>
+  const availableProfiles = (resourceType: 'tunnel' | 'deploy' | 'ftp' | 'sftp') =>
     profiles.filter((profile) => profile.resource_type === resourceType)
 
   function validationError(): string | null {
@@ -98,7 +98,10 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
       }
       if (keys.has(resource.resource_key)) return 'Resource keys must be unique.'
       keys.add(resource.resource_key)
-      if (resource.resource_type === 'tunnel' && 'host' in resource.metadata) {
+      if (
+        (resource.resource_type === 'tunnel' || resource.resource_type === 'ftp' || resource.resource_type === 'sftp')
+        && 'host' in resource.metadata
+      ) {
         if (
           !resource.metadata.host.trim()
           || !Number.isInteger(resource.metadata.port)
@@ -108,6 +111,14 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
           return 'Direct tunnels require a host and port from 1 to 65535.'
         }
         if (
+          resource.resource_type === 'sftp'
+          && !/^SHA256:[A-Za-z0-9+/_-]{43}=?$/.test(resource.metadata.host_key_sha256)
+        ) {
+          return 'SFTP resources require a SHA256:<base64> host-key fingerprint.'
+        }
+        if (
+          resource.resource_type === 'tunnel'
+          &&
           resource.metadata.protocol === 'ssh'
           && !/^SHA256:[A-Za-z0-9+/_-]{43}=?$/.test(resource.metadata.host_key_sha256)
         ) {
@@ -198,7 +209,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                       className="input"
                       value={resource.resource_type}
                       onChange={(event) => {
-                        const type = event.target.value as 'tunnel' | 'deploy'
+                        const type = event.target.value as 'tunnel' | 'deploy' | 'ftp' | 'sftp'
                         updateResource(index, {
                           resource_type: type,
                           metadata: type === 'tunnel'
@@ -209,6 +220,8 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                     >
                       <option value="tunnel">Tunnel</option>
                       <option value="deploy">Deploy</option>
+                      <option value="ftp">FTP files</option>
+                      <option value="sftp">SFTP files</option>
                     </select>
                   </label>
                   <label>
@@ -254,7 +267,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                           className="input"
                           value={directMetadata.protocol}
                           onChange={(event) => {
-                            const protocol = event.target.value as 'tcp' | 'ssh' | 'telnet'
+                            const protocol = event.target.value as 'tcp' | 'ssh' | 'telnet' | 'gdb'
                             const metadata = {
                               host: directMetadata.host,
                               port: directMetadata.port,
@@ -267,6 +280,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                           <option value="tcp">Raw TCP</option>
                           <option value="ssh">SSH terminal</option>
                           <option value="telnet">Telnet terminal</option>
+                          <option value="gdb">GDB server</option>
                         </select>
                       </label>
                       <label>

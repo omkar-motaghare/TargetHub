@@ -81,7 +81,7 @@ A target has one or more capabilities. Each is backed by one of these:
 
 | Backend | Where it runs | Use for |
 | --- | --- | --- |
-| **Agent hardware** | On an agent host | Serial consoles (USB-serial, COM ports), project-specific deploy/update commands, SSH/Telnet/HTTP/GDB tunnels. Pick the agent and one of the resources it reported. |
+| **Agent hardware** | On an agent host | Serial consoles, deploy/update commands, SSH/Telnet/HTTP/GDB tunnels and reservation-bound FTP/SFTP files. Pick a reported matching resource. |
 | **DD power system (server)** | On the TargetHub server | DD relay endpoints. No agent needed. See [DD power](../power/dd-power.md). |
 | **HTTP bridge (server, JSON config)** | On the TargetHub server | Deploy, debugger and network bridges that implement TargetHub's REST contract. |
 | **Simulated (demo only)** | Server | Demos and training. Refused unless `ALLOW_SIMULATED_PROVIDERS=true`. |
@@ -96,6 +96,23 @@ Raw forwarding remains separate from browser SSH/Telnet. Map browser SSH and Tel
 `tunnel` resource with matching protocol. SSH additionally requires a valid `SHA256:<base64>` pin.
 Never clear a mismatch to restore access; rotate the pin only after verifying the key out of band.
 Deploy the Hub migration and matching Agent runtime before enabling a browser terminal on that Agent.
+
+FTP/SFTP capabilities are Agent-backed only. A file resource's `root`, FTP passive range or SFTP host-key
+pin remains local to the Agent. The Hub never accepts credentials in managed resource metadata.
+
+| File-transfer setting (`.env`) | Default | Meaning |
+| --- | --- | --- |
+| `FILE_TRANSFER_DIR` | `file_transfers` | Private shared spool; Docker mounts `file_transfers:/data/file-transfers`. |
+| `FILE_TRANSFER_SHARED` | `false` | Set `true` for the deployed shared-volume topology. |
+| `FILE_TRANSFER_GLOBAL_MAX_BYTES` / `ACTIVE` | 20 GiB / 100 | Global admitted spool bytes and active transfers. |
+| `FILE_TRANSFER_USER_MAX_BYTES` / `ACTIVE` | 2 GiB / 4 | Per-user limits. |
+| `FILE_TRANSFER_AGENT_MAX_BYTES` / `ACTIVE` | 4 GiB / 8 | Per-Agent limits. |
+| `FILE_TRANSFER_MAX_FILE_BYTES` | 512 MiB | Per-file limit. |
+| `FILE_TRANSFER_TTL_SECONDS` | 3600 | Upper lifetime for ready and incomplete spool state. |
+
+Every Hub worker must see the same `FILE_TRANSFER_DIR`. Local disk is supported only for a single worker;
+multi-worker deployments must use a persistent shared mount. Reject a deployment if different workers
+cannot read the same transfer directory.
 
 ## Agents
 

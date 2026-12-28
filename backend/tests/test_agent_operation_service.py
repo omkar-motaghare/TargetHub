@@ -361,7 +361,16 @@ def test_only_tunnel_capabilities_use_agent_tcp_forwarding():
 
     assert AgentOperationService.family_for("ssh") == "terminal"
     assert AgentOperationService.family_for("telnet") == "terminal"
-    for capability_type in ("network", "ftp"):
+    assert AgentOperationService.family_for("ftp") == "ftp"
+    assert AgentOperationService.family_for("sftp") == "sftp"
+    assert AgentOperationService.operations_for_family("ftp") == [
+        "open",
+        "list",
+        "upload",
+        "download",
+        "close",
+    ]
+    for capability_type in ("network",):
         assert AgentOperationService.family_for(capability_type) is None
         assert AgentOperationService.operations_for_family(capability_type) == []
     assert AgentOperationService._sanitize_params("tunnel", "open", {}) == {

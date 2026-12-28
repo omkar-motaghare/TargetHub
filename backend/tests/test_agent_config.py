@@ -96,6 +96,59 @@ def test_managed_config_schema_rejects_unmanaged_fields():
             )
 
 
+def test_managed_file_schemas_reject_secrets_traversal_and_bad_passive_ranges():
+    ftp = {
+        "resource_key": "ftp:board",
+        "resource_type": "ftp",
+        "display_name": "Board FTP",
+        "metadata": {
+            "host": "192.168.50.21",
+            "port": 21,
+            "passive_port_min": 5000,
+            "passive_port_max": 5010,
+            "root": "/srv/board",
+        },
+    }
+    sftp = {
+        "resource_key": "sftp:board",
+        "resource_type": "sftp",
+        "display_name": "Board SFTP",
+        "metadata": {
+            "host": "192.168.50.21",
+            "port": 22,
+            "root": "/srv/board",
+            "host_key_sha256": "SHA256:" + "A" * 43,
+        },
+    }
+    valid = AgentConfigUpdate.model_validate(
+        {
+            "expected_version": 0,
+            "config": {"schema_version": 1, "resources": [ftp, sftp]},
+        }
+    )
+    assert {item.resource_type for item in valid.config.resources} == {"ftp", "sftp"}
+    for invalid in (
+        {**ftp, "metadata": {**ftp["metadata"], "password": "secret"}},
+        {
+            **ftp,
+            "metadata": {
+                **ftp["metadata"],
+                "passive_port_min": 5011,
+                "passive_port_max": 5000,
+            },
+        },
+        {**ftp, "metadata": {**ftp["metadata"], "root": "/srv/../secret"}},
+        {**sftp, "metadata": {**sftp["metadata"], "private_key": "secret"}},
+    ):
+        with pytest.raises(ValidationError):
+            AgentConfigUpdate.model_validate(
+                {
+                    "expected_version": 0,
+                    "config": {"schema_version": 1, "resources": [invalid]},
+                }
+            )
+
+
 def test_config_protocol_publish_pull_apply_and_audit(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, session_local):
         admin_token = bootstrap(client)

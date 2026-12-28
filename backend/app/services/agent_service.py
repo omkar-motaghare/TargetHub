@@ -67,6 +67,11 @@ class AgentService:
         for agent in changed:
             agent.status = "offline"
             self.repository.save(agent)
+            db = getattr(self.repository, "db", None)
+            if db is not None:
+                from app.services.file_transfer_service import FileTransferService
+
+                FileTransferService(db).cleanup_agent_transfers(agent.id)
             self._announce(agent, "agent.offline")
         return changed
 
@@ -278,6 +283,11 @@ class AgentService:
         agent.status = "disabled"
         self.repository.save(agent)
         self.repository.disable_capabilities_for_agent(agent.id)
+        db = getattr(self.repository, "db", None)
+        if db is not None:
+            from app.services.file_transfer_service import FileTransferService
+
+            FileTransferService(db).cleanup_agent_transfers(agent.id)
         return self.get_agent(agent_id)
 
     def enable(self, agent_id: str):
@@ -295,4 +305,9 @@ class AgentService:
         agent.status = "offline" if agent.enabled else "disabled"
         self.repository.save(agent)
         self.repository.disable_capabilities_for_agent(agent.id)
+        db = getattr(self.repository, "db", None)
+        if db is not None:
+            from app.services.file_transfer_service import FileTransferService
+
+            FileTransferService(db).cleanup_agent_transfers(agent.id)
         return self.get_agent(agent_id)

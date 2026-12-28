@@ -4,6 +4,7 @@ from app.models.agent_operation import AgentOperation
 from app.models.artifact import Artifact
 from app.models.audit import AuditLog
 from app.models.base import Base
+from app.models.file_transfer import FileTransfer, FileTransferQuotaUsage
 from app.models.health_check import HealthCheck, HealthCheckResult
 from app.models.lab import AppSetting, Notification, WaitlistEntry
 from app.models.reservation import Reservation
@@ -26,6 +27,8 @@ __all__ = [
     "Base",
     "HealthCheck",
     "HealthCheckResult",
+    "FileTransfer",
+    "FileTransferQuotaUsage",
     "Notification",
     "Reservation",
     "SerialLogChunk",

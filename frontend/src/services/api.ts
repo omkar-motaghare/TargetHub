@@ -37,6 +37,9 @@ import type {
   TeamInput,
   UsageCsvKind,
   UsageReport,
+  FileList,
+  FileTransfer,
+  FileTransferProtocol,
 } from './types'
 
 export class ApiError extends Error {
@@ -231,6 +234,7 @@ async function request<T>(path: string, options: RequestInit = {}, fallback = 'R
     options.body &&
     !(options.body instanceof FormData) &&
     !(options.body instanceof URLSearchParams) &&
+    !(typeof Blob !== 'undefined' && options.body instanceof Blob) &&
     !headers['Content-Type']
   ) {
     headers['Content-Type'] = 'application/json'
@@ -503,6 +507,68 @@ export const serialWrite = (sessionId: string, text: string) =>
 
 export const serialLog = (sessionId: string, includeInput = false) =>
   request<string>(withQuery(`/sessions/${sessionId}/serial/log`, { include_input: includeInput || undefined }), {}, 'Failed to download the console log')
+
+export const openFileSession = (
+  sessionId: string,
+  credentials: {
+    username: string
+    password?: string
+    private_key?: string
+    passphrase?: string
+  },
+) =>
+  request<{ session_id: string; protocol: FileTransferProtocol; connected: boolean; root: '/' }>(
+    `/sessions/${sessionId}/files/open`,
+    json(credentials),
+    'Failed to connect to the file service',
+  )
+
+export const listSessionFiles = (sessionId: string, path = '/') =>
+  request<FileList>(withQuery(`/sessions/${sessionId}/files`, { path }), {}, 'Failed to list files')
+
+export const reserveFileUpload = (sessionId: string, path: string, sizeBytes: number, sha256: string) =>
+  request<FileTransfer>(
+    `/sessions/${sessionId}/files/upload`,
+    json({ path, size_bytes: sizeBytes, sha256 }),
+    'Failed to reserve the upload',
+  )
+
+export const uploadFileContent = (sessionId: string, transferId: string, file: File) =>
+  request<FileTransfer>(
+    `/sessions/${sessionId}/files/transfers/${transferId}/upload-content`,
+    { method: 'PUT', body: file, headers: { 'Content-Type': 'application/octet-stream' } },
+    'Failed to upload file',
+  )
+
+export const reserveFileDownload = (sessionId: string, path: string) =>
+  request<FileTransfer>(`/sessions/${sessionId}/files/download`, json({ path }), 'Failed to start download')
+
+export const getFileTransfer = (sessionId: string, transferId: string) =>
+  request<FileTransfer>(
+    `/sessions/${sessionId}/files/transfers/${transferId}`,
+    {},
+    'Failed to load transfer status',
+  )
+
+export async function getFileTransferContent(sessionId: string, transferId: string): Promise<Blob> {
+  const url = `${API_BASE}/sessions/${sessionId}/files/transfers/${transferId}/content`
+  let response = await fetch(url, {
+    headers: getAuthHeaders(),
+  })
+  if (response.status === 401 && await refreshAccessToken()) {
+    response = await fetch(url, { headers: getAuthHeaders() })
+  }
+  if (!response.ok) throw new ApiError(response.status, await parseError(response, 'Failed to download file'))
+  return response.blob()
+}
+
+export const closeFileSession = (sessionId: string) =>
+  request<{ connected: false }>(`/sessions/${sessionId}/files/close`, { method: 'POST' }, 'Failed to disconnect')
+
+export async function sha256File(file: File): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
 
 /** WebSocket URL for the interactive serial console (token is sent as the first frame). */
 export function serialSocketUrl(sessionId: string): string {

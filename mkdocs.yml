@@ -29,6 +29,8 @@ nav:
       - CLI, SDK and CI: automation/ci-hil.md
   - Operations:
       - Upgrade and rollback: operations/upgrade.md
+      - Browser file-transfer rollout: operations/rollout-file-transfer.md
+      - Project continuation handoff: project-continuation-2026-12-28.md
       - Backup and restore: deployment/backup.md
       - TLS and network: deployment/tls.md
       - Troubleshooting: operations/troubleshooting.md

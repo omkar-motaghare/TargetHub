@@ -10,7 +10,7 @@ from app.models.agent_operation import AgentOperation
 from app.models.session import TargetSession
 
 # Capability types whose Agent keeps per-session hardware state (an open port).
-AGENT_STATEFUL_CAPABILITIES = {"serial", "tunnel", "ssh", "telnet"}
+AGENT_STATEFUL_CAPABILITIES = {"serial", "tunnel", "ssh", "telnet", "ftp", "sftp"}
 
 
 class SessionRepository:
@@ -115,7 +115,12 @@ class SessionRepository:
 
     def _queue_agent_cleanup(self, sessions: list[TargetSession]) -> None:
         """Add (uncommitted) close operations so the Agent frees ports of ended sessions."""
+        from app.services.file_transfer_service import FileTransferService
+
+        transfer_service = FileTransferService(self.db)
         for session in sessions:
+            if session.capability_type in {"ftp", "sftp"}:
+                transfer_service.terminate_session_transfers(session.id, "cancelled")
             if (
                 session.capability_type not in AGENT_STATEFUL_CAPABILITIES
                 or not session.agent_id

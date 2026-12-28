@@ -58,6 +58,8 @@ export type CapabilityType =
   | 'ssh'
   | 'telnet'
   | 'ftp'
+  | 'sftp'
+  | 'gdb'
   | 'jlink'
   | 'power'
   | 'reset'
@@ -205,7 +207,7 @@ export type AgentResource = {
 
 export type AgentProfileSummary = {
   profile_id: string
-  resource_type: 'tunnel' | 'deploy'
+  resource_type: 'tunnel' | 'deploy' | 'ftp' | 'sftp'
 }
 
 export type AgentManagedResource =
@@ -214,7 +216,7 @@ export type AgentManagedResource =
       resource_type: 'tunnel'
       display_name: string
       metadata:
-        | { host: string; port: number; protocol: 'tcp' }
+        | { host: string; port: number; protocol: 'tcp' | 'gdb' }
         | { host: string; port: number; protocol: 'ssh'; host_key_sha256: string }
         | { host: string; port: number; protocol: 'telnet' }
         | { profile_id: string }
@@ -224,6 +226,22 @@ export type AgentManagedResource =
       resource_type: 'deploy'
       display_name: string
       metadata: { profile_id: string }
+    }
+  | {
+      resource_key: string
+      resource_type: 'ftp'
+      display_name: string
+      metadata:
+        | { host: string; port: number; passive_port_min: number; passive_port_max: number; root: string }
+        | { profile_id: string }
+    }
+  | {
+      resource_key: string
+      resource_type: 'sftp'
+      display_name: string
+      metadata:
+        | { host: string; port: number; root: string; host_key_sha256: string }
+        | { profile_id: string }
     }
 
 export type AgentManagedConfig = {
@@ -327,6 +345,35 @@ export type OperationStatus = {
   message: string | null
   data: Record<string, unknown> | null
   requested_at: string
+  completed_at: string | null
+}
+
+export type FileTransferProtocol = 'ftp' | 'sftp'
+
+export type FileEntry = {
+  name: string
+  path: string
+  kind: 'file' | 'directory'
+  size_bytes: number | null
+  modified_at: string | null
+}
+
+export type FileList = {
+  session_id: string
+  path: string
+  entries: FileEntry[]
+  truncated: boolean
+}
+
+export type FileTransfer = {
+  transfer_id: string
+  direction: 'upload' | 'download'
+  path: string
+  name: string
+  size_bytes: number | null
+  sha256: string | null
+  status: string
+  created_at: string
   completed_at: string | null
 }
 

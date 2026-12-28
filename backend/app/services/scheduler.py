@@ -69,6 +69,12 @@ def run_maintenance(db: Session, now: datetime | None = None) -> dict[str, int]:
 
     # 2. Sessions past expiry (queues Agent cleanup).
     stats["sessions_expired"] = SessionRepository(db).expire_due(now)
+    from app.services.file_transfer_service import FileTransferService
+
+    transfer_cleanup = FileTransferService(db).reconcile(now)
+    stats["file_transfers_expired"] = transfer_cleanup["expired"]
+    stats["file_transfers_reconciled"] = transfer_cleanup["released"]
+    stats["file_transfer_orphans"] = transfer_cleanup["orphaned"]
 
     # 3. "Ending soon" warnings, once per reservation (window).
     warned = 0

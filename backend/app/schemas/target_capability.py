@@ -11,6 +11,8 @@ class CapabilityType(StrEnum):
     SSH = "ssh"
     TELNET = "telnet"
     FTP = "ftp"
+    SFTP = "sftp"
+    GDB = "gdb"
     JLINK = "jlink"
     POWER = "power"
     RESET = "reset"

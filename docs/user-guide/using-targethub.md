@@ -104,7 +104,19 @@ maps that resource to the target capability. You do not enter the target IP in t
 The xterm console supports resize, clear and disconnect. Short interruptions attempt six resume-only
 reconnects without replaying credentials. After the bounded channel grace expires, re-enter SSH
 credentials. Scrollback is browser-memory only: no terminal transcript, download or search exists.
-FTP, SFTP, SCP, upload and download are not provided.
+FTP and SFTP have a separate browser file manager and do not use the terminal transcript.
+
+### Browser FTP and SFTP file manager
+
+Open an `FTP files` or `SFTP files` session from the active reservation. Enter only the target account
+username and password, or a username/private key/passphrase for SFTP. The fields are cleared immediately
+after the one-time connect request. The browser never receives or connects to the board host/port.
+
+Use the path table to enter directories, upload one file, or download one file. Downloads are delivered
+once: after a browser claim, refresh/retry cannot replay the same transfer, because the Hub intentionally
+consumes it atomically. Start another download if the connection was interrupted. Transfer size, active
+count and expiry are bounded; an explicit disconnect, reservation end or Agent loss releases all pending
+spool state.
 
 ### Raw SSH, Telnet and debugger tunnel
 

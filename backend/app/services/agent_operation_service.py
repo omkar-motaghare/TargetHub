@@ -27,15 +27,19 @@ SERIAL_OPERATION_ALLOWLIST = ("open", "read", "write", "close")
 DEPLOY_OPERATION_ALLOWLIST = ("deploy", "status")
 TUNNEL_OPERATION_ALLOWLIST = ("open", "read", "write", "close")
 TERMINAL_OPERATION_ALLOWLIST = ("open", "read", "write", "resize", "close")
+FTP_OPERATION_ALLOWLIST = ("open", "list", "upload", "download", "close")
+SFTP_OPERATION_ALLOWLIST = ("open", "list", "upload", "download", "close")
 AGENT_OPERATION_ALLOWLISTS = {
     "serial": SERIAL_OPERATION_ALLOWLIST,
     "deploy": DEPLOY_OPERATION_ALLOWLIST,
     "tunnel": TUNNEL_OPERATION_ALLOWLIST,
     "terminal": TERMINAL_OPERATION_ALLOWLIST,
+    "ftp": FTP_OPERATION_ALLOWLIST,
+    "sftp": SFTP_OPERATION_ALLOWLIST,
 }
 ALL_AGENT_OPERATIONS = sorted({op for ops in AGENT_OPERATION_ALLOWLISTS.values() for op in ops})
 # Long-running families get a larger wait/lease window than the serial default.
-FAMILY_TIMEOUT_FLOOR_SECONDS = {"deploy": 600.0}
+FAMILY_TIMEOUT_FLOOR_SECONDS = {"deploy": 600.0, "ftp": 600.0, "sftp": 600.0}
 PENDING_EXPIRY_SECONDS = 900
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "timed_out"}
 # Serial reads may block on the Agent for up to this long waiting for data.
@@ -104,6 +108,9 @@ class AgentOperationService:
         operation: str,
         params: dict[str, Any] | None = None,
         detached: bool = False,
+        operation_id: str | None = None,
+        notify: bool = True,
+        commit: bool = True,
     ) -> AgentOperation:
         """Validate and queue an operation for the session's Agent; does not wait."""
         family = self.family_for(session.capability_type)
@@ -128,22 +135,27 @@ class AgentOperationService:
         if not resource.available:
             raise ConflictResource("Configured Agent resource is unavailable")
 
-        queued = self.operation_repository.create(
-            AgentOperation(
-                agent_id=session.agent_id,
-                session_id=session.id,
-                resource_id=session.resource_id,
-                resource_key=resource.resource_key,
-                resource_type=resource.resource_type,
-                resource_metadata=resource.resource_metadata or {},
-                operation=normalized_operation,
-                params=self._sanitize_params(family, normalized_operation, params or {}),
-                status="pending",
-                requested_by=user_id,
-                detached=detached,
-            )
+        entry = AgentOperation(
+            id=operation_id,
+            agent_id=session.agent_id,
+            session_id=session.id,
+            resource_id=session.resource_id,
+            resource_key=resource.resource_key,
+            resource_type=resource.resource_type,
+            resource_metadata=resource.resource_metadata or {},
+            operation=normalized_operation,
+            params=self._sanitize_params(family, normalized_operation, params or {}),
+            status="pending",
+            requested_by=user_id,
+            detached=detached,
         )
-        signals.notify(agent_key(session.agent_id))
+        queued = (
+            self.operation_repository.create(entry)
+            if commit
+            else self.operation_repository.create(entry, commit=False)
+        )
+        if notify:
+            signals.notify(agent_key(session.agent_id))
         return queued
 
     def submit_terminal_open_for_session(
@@ -349,6 +361,18 @@ class AgentOperationService:
                             "SSH authentication was already consumed; reconnect is required",
                         )
                         continue
+                if (
+                    session is not None
+                    and session.capability_type in {"ftp", "sftp"}
+                    and operation.operation == "open"
+                    and "auth" not in (operation.params or {})
+                    and not getattr(operation, "_one_time_auth_consumed", False)
+                ):
+                    self._cancel_operation(
+                        operation,
+                        "File authentication was already consumed; reconnect is required",
+                    )
+                    continue
                 return operation
             self._cancel_operation(operation, "Session is no longer active for this operation")
 
@@ -412,9 +436,23 @@ class AgentOperationService:
         operation.completed_at = datetime.now(UTC)
         operation.lease_expires_at = None
         session = self.session_repository.get(operation.session_id)
-        if session is not None and session.capability_type in {"ssh", "telnet"}:
+        if session is not None and session.capability_type in {
+            "ssh",
+            "telnet",
+            "ftp",
+            "sftp",
+        }:
             operation.params = {}
         saved = self.operation_repository.save(operation)
+        transfer = None
+        if session is not None and session.capability_type in {"ftp", "sftp"}:
+            from app.services.file_transfer_service import FileTransferService
+
+            transfer = FileTransferService(self.operation_repository.db).for_operation(saved.id)
+            if transfer is not None:
+                FileTransferService(self.operation_repository.db).operation_completed(
+                    transfer, success=success, data=data or {}
+                )
         signals.notify(operation_key(saved.id))
         return saved
 
@@ -459,6 +497,8 @@ class AgentOperationService:
             return {"transport": "raw", **cls._sanitize_tunnel_params(operation, params)}
         if family == "terminal":
             return cls._sanitize_terminal_params(operation, params)
+        if family in {"ftp", "sftp"}:
+            return cls._sanitize_file_params(operation, params)
         if family == "deploy" and operation == "deploy":
             url = params.get("url")
             digest = params.get("sha256")
@@ -472,6 +512,90 @@ class AgentOperationService:
                 raise ConflictResource("Deploy requires a 64-character hex 'sha256'")
             return {"url": url, "sha256": digest.lower()}
         return {}
+
+    @staticmethod
+    def _sanitize_file_params(operation: str, params: dict[str, Any]) -> dict[str, Any]:
+        if operation == "open":
+            auth = params.get("auth")
+            if (
+                params.get("transport") != "file"
+                or not isinstance(auth, dict)
+                or set(auth) != {"v", "nonce_b64", "ciphertext_b64"}
+                or str(auth.get("v")) != "1"
+            ):
+                raise ConflictResource("File open has invalid authentication metadata")
+            if set(params) != {"transport", "auth"}:
+                raise ConflictResource("File open has unsupported fields")
+            return {"transport": "file", "auth": auth}
+        if operation == "list":
+            path = AgentOperationService._file_path(params.get("path"))
+            if set(params) != {"path"}:
+                raise ConflictResource("File list has unsupported fields")
+            return {"path": path}
+        if operation == "upload":
+            if set(params) != {"path", "source_url", "size_bytes", "sha256"}:
+                raise ConflictResource("File upload has unsupported fields")
+            return {
+                "path": AgentOperationService._file_path(params.get("path")),
+                "source_url": AgentOperationService._http_url(params.get("source_url")),
+                "size_bytes": AgentOperationService._transfer_size(params.get("size_bytes")),
+                "sha256": AgentOperationService._sha256(params.get("sha256")),
+            }
+        if operation == "download":
+            if set(params) != {"path", "sink_url"}:
+                raise ConflictResource("File download has unsupported fields")
+            return {
+                "path": AgentOperationService._file_path(params.get("path")),
+                "sink_url": AgentOperationService._http_url(params.get("sink_url")),
+            }
+        if operation == "close":
+            if set(params) - {"cleanup"}:
+                raise ConflictResource("File close has unsupported fields")
+            return {"cleanup": True} if params.get("cleanup") else {}
+        raise ConflictResource(f"Unsupported file operation '{operation}'")
+
+    @staticmethod
+    def _file_path(value: Any) -> str:
+        from app.schemas.file_transfer import validate_file_path
+
+        if not isinstance(value, str) or len(value) > 4096:
+            raise ConflictResource("File operation path is invalid")
+        try:
+            return validate_file_path(value)
+        except ValueError as exc:
+            raise ConflictResource(str(exc)) from exc
+
+    @staticmethod
+    def _http_url(value: Any) -> str:
+        if (
+            not isinstance(value, str)
+            or not value.startswith(("https://", "http://"))
+            or len(value) > 2048
+        ):
+            raise ConflictResource("File transfer requires a bounded http(s) URL")
+        return value
+
+    @staticmethod
+    def _transfer_size(value: Any) -> int:
+        if isinstance(value, bool):
+            raise ConflictResource("File transfer size must be an integer")
+        try:
+            size = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ConflictResource("File transfer size must be an integer") from exc
+        if size < 0 or size > 2**63 - 1:
+            raise ConflictResource("File transfer size is out of range")
+        return size
+
+    @staticmethod
+    def _sha256(value: Any) -> str:
+        if (
+            not isinstance(value, str)
+            or len(value) != SHA256_HEX_LENGTH
+            or any(character not in "0123456789abcdefABCDEF" for character in value)
+        ):
+            raise ConflictResource("File transfer requires a 64-character hex sha256")
+        return value.lower()
 
     @staticmethod
     def _sanitize_tunnel_params(operation: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -652,9 +776,22 @@ class AgentOperationService:
             operation.completed_at = datetime.now(UTC)
             operation.lease_expires_at = None
             session = self.session_repository.get(operation.session_id)
-            if session is not None and session.capability_type in {"ssh", "telnet"}:
+            if session is not None and session.capability_type in {
+                "ssh",
+                "telnet",
+                "ftp",
+                "sftp",
+            }:
                 operation.params = {}
+                operation.result_data = {}
             self.operation_repository.save(operation)
+            if session is not None and session.capability_type in {"ftp", "sftp"}:
+                from app.services.file_transfer_service import FileTransferService
+
+                service = FileTransferService(self.operation_repository.db)
+                transfer = service.for_operation(operation_id)
+                if transfer is not None:
+                    service.operation_completed(transfer, success=False, data={})
         raise ConflictResource(
             f"Agent did not complete {family} operation in time; Agent may be offline or disconnected"
         )
@@ -713,7 +850,20 @@ class AgentOperationService:
         operation.completed_at = datetime.now(UTC)
         operation.lease_expires_at = None
         session = self.session_repository.get(operation.session_id)
-        if session is not None and session.capability_type in {"ssh", "telnet"}:
+        if session is not None and session.capability_type in {
+            "ssh",
+            "telnet",
+            "ftp",
+            "sftp",
+        }:
             operation.params = {}
             operation.result_data = {}
-        return self.operation_repository.save(operation)
+        saved = self.operation_repository.save(operation)
+        if session is not None and session.capability_type in {"ftp", "sftp"}:
+            from app.services.file_transfer_service import FileTransferService
+
+            service = FileTransferService(self.operation_repository.db)
+            transfer = service.for_operation(operation.id)
+            if transfer is not None:
+                service.operation_completed(transfer, success=False, data={})
+        return saved

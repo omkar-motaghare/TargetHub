@@ -71,6 +71,12 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 - [ ] Non-owner cannot open the tunnel.
 - [ ] Releasing/expiring reservation closes the tunnel.
 - [ ] Direct-IP bypass limitations are documented; network isolation is used for true enforcement.
+- [ ] FTP browse/upload/download works on the physical rig; passive data ports are fixed and bounded.
+- [ ] SFTP browse/upload/download works with the pinned host key and rejects traversal/symlink probes.
+- [ ] Wrong-owner and duplicate download claims fail; a retry after disconnect cannot replay bytes.
+- [ ] Session close, reservation expiry and Agent loss remove spool/quota state and close Agent channels.
+- [ ] Hub worker restart preserves ready download state on the shared spool and never revives partial/claimed data.
+- [ ] Transfer sentinel credentials, paths and bytes are absent from operation/audit/log transcript records.
 
 ## F. STM32F407 / debugger
 
