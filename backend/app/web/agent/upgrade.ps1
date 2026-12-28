@@ -15,9 +15,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$UpgradeLogPath = Join-Path $env:TEMP 'targethub-agent-upgrade.log'
+Start-Transcript -LiteralPath $UpgradeLogPath -Force | Out-Null
 
 function Fail([string]$Message) {
   Write-Host "ERROR: $Message" -ForegroundColor Red
+  try { Stop-Transcript | Out-Null } catch { }
   exit 1
 }
 
@@ -27,14 +30,11 @@ $principal = [Security.Principal.WindowsPrincipal]::new(
 if (-not $principal.IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator
 )) {
-  $LogPath = Join-Path $env:TEMP 'targethub-agent-upgrade.log'
-  Remove-Item -LiteralPath $LogPath -Force -ErrorAction SilentlyContinue
   $scriptLiteral = "'" + $PSCommandPath.Replace("'", "''") + "'"
   $urlLiteral = "'" + $TargetHubUrl.Replace("'", "''") + "'"
-  $logLiteral = "'" + $LogPath.Replace("'", "''") + "'"
   $elevatedCommand = (
     "& $scriptLiteral -TargetHubUrl $urlLiteral " +
-    "-ExpectedAgentSha256 '$ExpectedAgentSha256' *> $logLiteral"
+    "-ExpectedAgentSha256 '$ExpectedAgentSha256'"
   )
   $encodedCommand = [Convert]::ToBase64String(
     [Text.Encoding]::Unicode.GetBytes($elevatedCommand)
@@ -42,21 +42,16 @@ if (-not $principal.IsInRole(
   $process = Start-Process `
     -FilePath 'powershell.exe' `
     -Verb RunAs `
-    -Wait `
-    -PassThru `
     -ArgumentList @(
+      '-NoExit',
       '-NoProfile',
       '-ExecutionPolicy',
       'Bypass',
       '-EncodedCommand',
       $encodedCommand
     )
-  if (Test-Path -LiteralPath $LogPath) {
-    Get-Content -LiteralPath $LogPath | ForEach-Object { Write-Host $_ }
-  } else {
-    Write-Host "The elevated upgrader did not create $LogPath."
-  }
-  exit $process.ExitCode
+  Write-Host 'Administrator PowerShell window opened. Complete the upgrade there.'
+  exit 0
 }
 
 if ($ExpectedAgentSha256 -notmatch '^[0-9a-fA-F]{64}$') {
@@ -136,15 +131,23 @@ try {
     Fail "Agent checksum mismatch. Expected $ExpectedSha256, received $ActualSha256."
   }
 
-  & $VenvPython -m pip install `
-    --disable-pip-version-check `
-    --quiet `
-    --upgrade `
-    pyserial==3.5 `
-    cryptography==44.0.1 `
-    paramiko==3.5.1
+  & $VenvPython -c (
+    "import serial, cryptography, paramiko; " +
+    "print('Terminal dependencies already available')"
+  )
   if ($LASTEXITCODE -ne 0) {
-    Fail 'Agent dependency update failed.'
+    Write-Host 'Installing missing terminal dependencies...'
+    & $VenvPython -m pip install `
+      --disable-pip-version-check `
+      --timeout 45 `
+      --retries 2 `
+      --upgrade `
+      pyserial==3.5 `
+      cryptography==44.0.1 `
+      paramiko==3.5.1
+    if ($LASTEXITCODE -ne 0) {
+      Fail "Agent dependency update failed. Detailed log: $UpgradeLogPath"
+    }
   }
 
   $BackupPath = "$AgentPath.bak-$(Get-Date -Format 'yyyyMMddHHmmss')"
@@ -172,8 +175,10 @@ try {
   & $VenvPython $AgentPath --version
   Write-Host "Agent SHA-256: $InstalledSha256"
   Write-Host "Previous runtime backup: $BackupPath"
+  Write-Host "Upgrade log: $UpgradeLogPath"
   Get-ScheduledTask -TaskName 'TargetHub Agent *' |
     Select-Object TaskName, State
+  try { Stop-Transcript | Out-Null } catch { }
 } finally {
   if (Test-Path -LiteralPath $TempAgent) {
     Remove-Item -LiteralPath $TempAgent -Force -ErrorAction SilentlyContinue

@@ -125,14 +125,14 @@ def test_upgrade_script_preserves_agent_identity_and_updates_terminal_runtime():
     assert "Move-Item -LiteralPath $TempAgent -Destination $AgentPath -Force" in content
     assert "Start-ScheduledTask -TaskName $Task.TaskName" in content
     assert "-EncodedCommand" in content
-    assert "targethub-agent-upgrade.log" in content
+    assert "'-NoExit'" in content
+    assert "Start-Transcript -LiteralPath $UpgradeLogPath -Force" in content
+    assert "import serial, cryptography, paramiko" in content
 
 
 def test_upgrade_command_downloads_and_elevates_upgrade_script():
     content = UPGRADE_CMD.read_text(encoding="utf-8")
-    assert "fltmc >nul 2>&1" in content
-    assert "-Verb RunAs" in content
-    assert "'/k', 'call'" in content
+    assert "fltmc >nul 2>&1" not in content
     assert "/web/agent/upgrade.ps1" in content
     assert "--noproxy \"*\"" in content
     assert "powershell.exe -NoProfile -ExecutionPolicy Bypass -File" in content
