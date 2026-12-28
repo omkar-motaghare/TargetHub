@@ -65,15 +65,51 @@ if ($ExpectedAgentSha256 -notmatch '^[0-9a-fA-F]{64}$') {
 
 $TargetHubUrl = $TargetHubUrl.TrimEnd('/')
 $InstallDir = Join-Path $env:ProgramFiles 'TargetHub\Agent'
-$AgentPath = Join-Path $InstallDir 'targethub_agent.py'
-$VenvPython = Join-Path $InstallDir 'venv\Scripts\python.exe'
+$Tasks = @(Get-ScheduledTask -TaskName 'TargetHub Agent *')
+if ($Tasks.Count -eq 0) {
+  Fail 'No TargetHub Agent scheduled task was found.'
+}
+
+$TaskAgentPaths = @()
+$TaskPythonPaths = @()
+foreach ($Task in $Tasks) {
+  foreach ($Action in @($Task.Actions)) {
+    foreach ($match in [regex]::Matches([string]$Action.Arguments, '"([^"]+)"')) {
+      $candidate = $match.Groups[1].Value
+      if ($candidate -like '*targethub_agent.py') {
+        $TaskAgentPaths += $candidate
+      } elseif ($candidate -like '*python.exe') {
+        $TaskPythonPaths += $candidate
+      }
+    }
+  }
+}
+
+$AgentCandidates = @(
+  (Join-Path $InstallDir 'targethub_agent.py')
+) + $TaskAgentPaths
+$PythonCandidates = @(
+  (Join-Path $InstallDir 'venv\Scripts\python.exe')
+) + $TaskPythonPaths
+$AgentPath = $AgentCandidates |
+  Where-Object { Test-Path -LiteralPath $_ } |
+  Select-Object -First 1
+$VenvPython = $PythonCandidates |
+  Where-Object { Test-Path -LiteralPath $_ } |
+  Select-Object -First 1
 $TempAgent = Join-Path $env:TEMP "targethub_agent-$([guid]::NewGuid().ToString('N')).py"
 
-if (-not (Test-Path -LiteralPath $AgentPath)) {
-  Fail "Existing Agent file was not found at $AgentPath."
+if (-not $AgentPath) {
+  Fail (
+    "Existing Agent file was not found. Checked: " +
+    (($AgentCandidates | Select-Object -Unique) -join ', ')
+  )
 }
-if (-not (Test-Path -LiteralPath $VenvPython)) {
-  Fail "Existing Agent virtual environment was not found at $VenvPython."
+if (-not $VenvPython) {
+  Fail (
+    "Existing Agent Python was not found. Checked: " +
+    (($PythonCandidates | Select-Object -Unique) -join ', ')
+  )
 }
 
 Write-Host "Downloading Agent from $TargetHubUrl..."
@@ -101,11 +137,6 @@ try {
     paramiko==3.5.1
   if ($LASTEXITCODE -ne 0) {
     Fail 'Agent dependency update failed.'
-  }
-
-  $Tasks = @(Get-ScheduledTask -TaskName 'TargetHub Agent *')
-  if ($Tasks.Count -eq 0) {
-    Fail 'No TargetHub Agent scheduled task was found.'
   }
 
   $BackupPath = "$AgentPath.bak-$(Get-Date -Format 'yyyyMMddHHmmss')"

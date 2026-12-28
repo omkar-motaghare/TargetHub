@@ -113,6 +113,9 @@ def test_upgrade_script_preserves_agent_identity_and_updates_terminal_runtime():
     content = UPGRADE_PS1.read_text(encoding="utf-8")
     assert "EnrollmentToken" not in content
     assert "enroll-only" not in content
+    assert "$Task.Actions" in content
+    assert "$TaskAgentPaths" in content
+    assert "$TaskPythonPaths" in content
     assert "$TargetHubUrl/web/agent/targethub_agent.py" in content
     assert "ExpectedAgentSha256" in content
     assert "pyserial==3.5" in content
