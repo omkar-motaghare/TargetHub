@@ -20,6 +20,8 @@ del /q "%SCRIPT_PATH%" >nul 2>&1
 if not "%RESULT%"=="0" (
   echo.
   echo Agent upgrade failed with exit code %RESULT%.
+  echo If no detailed error appeared above, inspect:
+  echo   %TEMP%\targethub-agent-upgrade.log
   pause
   exit /b %RESULT%
 )

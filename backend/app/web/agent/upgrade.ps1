@@ -27,23 +27,35 @@ $principal = [Security.Principal.WindowsPrincipal]::new(
 if (-not $principal.IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator
 )) {
-  $arguments = @(
-    '-NoProfile',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-File',
-    "`"$PSCommandPath`"",
-    '-TargetHubUrl',
-    "`"$TargetHubUrl`"",
-    '-ExpectedAgentSha256',
-    $ExpectedAgentSha256
+  $LogPath = Join-Path $env:TEMP 'targethub-agent-upgrade.log'
+  Remove-Item -LiteralPath $LogPath -Force -ErrorAction SilentlyContinue
+  $scriptLiteral = "'" + $PSCommandPath.Replace("'", "''") + "'"
+  $urlLiteral = "'" + $TargetHubUrl.Replace("'", "''") + "'"
+  $logLiteral = "'" + $LogPath.Replace("'", "''") + "'"
+  $elevatedCommand = (
+    "& $scriptLiteral -TargetHubUrl $urlLiteral " +
+    "-ExpectedAgentSha256 '$ExpectedAgentSha256' *> $logLiteral"
+  )
+  $encodedCommand = [Convert]::ToBase64String(
+    [Text.Encoding]::Unicode.GetBytes($elevatedCommand)
   )
   $process = Start-Process `
     -FilePath 'powershell.exe' `
     -Verb RunAs `
     -Wait `
     -PassThru `
-    -ArgumentList $arguments
+    -ArgumentList @(
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      $encodedCommand
+    )
+  if (Test-Path -LiteralPath $LogPath) {
+    Get-Content -LiteralPath $LogPath | ForEach-Object { Write-Host $_ }
+  } else {
+    Write-Host "The elevated upgrader did not create $LogPath."
+  }
   exit $process.ExitCode
 }
 
