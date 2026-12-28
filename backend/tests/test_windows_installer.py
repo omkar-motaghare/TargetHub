@@ -11,6 +11,7 @@ import pytest
 
 INSTALL_PS1 = Path(__file__).resolve().parents[1] / "app" / "web" / "agent" / "install.ps1"
 UPGRADE_PS1 = Path(__file__).resolve().parents[1] / "app" / "web" / "agent" / "upgrade.ps1"
+UPGRADE_CMD = Path(__file__).resolve().parents[1] / "app" / "web" / "agent" / "upgrade-agent.cmd"
 PWSH = os.environ.get("TARGETHUB_PWSH") or shutil.which("pwsh")
 
 def _pwsh(*args: str) -> subprocess.CompletedProcess:
@@ -120,3 +121,10 @@ def test_upgrade_script_preserves_agent_identity_and_updates_terminal_runtime():
     assert "Copy-Item -LiteralPath $AgentPath" in content
     assert "Move-Item -LiteralPath $TempAgent -Destination $AgentPath -Force" in content
     assert "Start-ScheduledTask -TaskName $Task.TaskName" in content
+
+
+def test_upgrade_command_downloads_and_elevates_upgrade_script():
+    content = UPGRADE_CMD.read_text(encoding="utf-8")
+    assert "/web/agent/upgrade.ps1" in content
+    assert "--noproxy \"*\"" in content
+    assert "powershell.exe -NoProfile -ExecutionPolicy Bypass -File" in content

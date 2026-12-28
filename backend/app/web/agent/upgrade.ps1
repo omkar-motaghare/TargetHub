@@ -27,7 +27,24 @@ $principal = [Security.Principal.WindowsPrincipal]::new(
 if (-not $principal.IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator
 )) {
-  Fail 'Run this script from PowerShell opened with Run as administrator.'
+  $arguments = @(
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    "`"$PSCommandPath`"",
+    '-TargetHubUrl',
+    "`"$TargetHubUrl`"",
+    '-ExpectedAgentSha256',
+    $ExpectedAgentSha256
+  )
+  $process = Start-Process `
+    -FilePath 'powershell.exe' `
+    -Verb RunAs `
+    -Wait `
+    -PassThru `
+    -ArgumentList $arguments
+  exit $process.ExitCode
 }
 
 if ($ExpectedAgentSha256 -notmatch '^[0-9a-fA-F]{64}$') {

@@ -44,9 +44,10 @@ Agents keep working across a server upgrade, but use the agent shipped with the 
 - **Linux / Raspberry Pi:** download `https://<server>/web/agent/targethub_agent.py`, verify its SHA-256
   (shown in a new enrollment command and in the release `SHA256SUMS`), replace
   `/opt/targethub-agent/targethub_agent.py`, then `sudo systemctl restart 'targethub-agent@*'`.
-- **Windows:** download `http://<server>:5051/web/agent/upgrade.ps1` once, transfer that one file to
-  the VM, then run it from an elevated PowerShell window. It preserves the existing Agent identity and
-  config, verifies the runtime SHA-256, updates terminal dependencies and restarts the scheduled task.
+- **Windows:** download `http://<server>:5051/web/agent/upgrade-agent.cmd`, transfer that one file to
+  the VM and double-click it. Windows requests Administrator approval, then the launcher downloads
+  the PowerShell upgrader and preserves the existing Agent identity/config while verifying the runtime
+  SHA-256, updating terminal dependencies and restarting the scheduled task.
 - Or revoke the agent's credential and re-enroll with a fresh command (re-runs the installer).
 
 **Admin → Agents** shows each agent's version.
