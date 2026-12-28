@@ -4,8 +4,8 @@ setlocal
 fltmc >nul 2>&1
 if errorlevel 1 (
   echo Requesting Administrator approval...
-  powershell.exe -NoProfile -Command "try { Start-Process -FilePath '%ComSpec%' -Verb RunAs -ArgumentList '/c', '\"%~f0\"' -Wait } catch { Write-Error $_; exit 1 }"
-  exit /b %ERRORLEVEL%
+  powershell.exe -NoProfile -Command "try { Start-Process -FilePath '%ComSpec%' -Verb RunAs -WindowStyle Normal -ArgumentList '/k', 'call', '\"%~f0\"' } catch { Write-Error $_; pause; exit 1 }"
+  exit /b 0
 )
 
 set "HUB_URL=http://10.91.123.145:5051"
