@@ -99,6 +99,14 @@ $VenvPython = $PythonCandidates |
   Select-Object -First 1
 $TempAgent = Join-Path $env:TEMP "targethub_agent-$([guid]::NewGuid().ToString('N')).py"
 
+Write-Host "Found $($Tasks.Count) TargetHub Agent scheduled task(s)."
+if ($TaskAgentPaths.Count -gt 0) {
+  Write-Host "Agent paths from scheduled tasks: $($TaskAgentPaths | Select-Object -Unique)"
+}
+if ($TaskPythonPaths.Count -gt 0) {
+  Write-Host "Python paths from scheduled tasks: $($TaskPythonPaths | Select-Object -Unique)"
+}
+
 if (-not $AgentPath) {
   Fail (
     "Existing Agent file was not found. Checked: " +

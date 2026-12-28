@@ -1,6 +1,13 @@
 @echo off
 setlocal
 
+fltmc >nul 2>&1
+if errorlevel 1 (
+  echo Requesting Administrator approval...
+  powershell.exe -NoProfile -Command "try { Start-Process -FilePath '%ComSpec%' -Verb RunAs -ArgumentList '/c', '\"%~f0\"' -Wait } catch { Write-Error $_; exit 1 }"
+  exit /b %ERRORLEVEL%
+)
+
 set "HUB_URL=http://10.91.123.145:5051"
 set "SCRIPT_PATH=%TEMP%\targethub-agent-upgrade.ps1"
 set "CURL_PATH=%SystemRoot%\System32\curl.exe"

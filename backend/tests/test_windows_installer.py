@@ -130,6 +130,8 @@ def test_upgrade_script_preserves_agent_identity_and_updates_terminal_runtime():
 
 def test_upgrade_command_downloads_and_elevates_upgrade_script():
     content = UPGRADE_CMD.read_text(encoding="utf-8")
+    assert "fltmc >nul 2>&1" in content
+    assert "-Verb RunAs" in content
     assert "/web/agent/upgrade.ps1" in content
     assert "--noproxy \"*\"" in content
     assert "powershell.exe -NoProfile -ExecutionPolicy Bypass -File" in content
