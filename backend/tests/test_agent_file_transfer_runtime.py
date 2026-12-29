@@ -199,13 +199,19 @@ def test_ftp_requires_explicit_plaintext_opt_in(runtime, monkeypatch):
 
 
 class Attributes:
-    def __init__(self, mode, size=0, modified=1):
+    def __init__(self, mode, size=0, modified=1, inode=1, device=1):
         self.st_mode = mode
         self.st_size = size
         self.st_mtime = modified
+        self.st_ino = inode
+        self.st_dev = device
 
 
 class FakeSftpFile(io.BytesIO):
+    def __init__(self, payload=b"", *, attrs=None):
+        super().__init__(payload)
+        self._attrs = attrs or Attributes(stat.S_IFREG, len(payload), inode=10, device=1)
+
     def __enter__(self):
         return self
 
@@ -213,7 +219,7 @@ class FakeSftpFile(io.BytesIO):
         return False
 
     def stat(self):
-        return Attributes(stat.S_IFREG, len(self.getvalue()))
+        return self._attrs
 
 
 class FakeSftp:
@@ -222,13 +228,19 @@ class FakeSftp:
         self.written = b""
         self.closed = False
         self.written = b""
+        self._inodes = {
+            "/vault": 2,
+            "/vault/fw.bin": 3,
+        }
 
     def lstat(self, path):
         if path == self.symlink_path:
             return Attributes(stat.S_IFLNK)
         if path.endswith("fw.bin") or ".targethub-" in path:
-            return Attributes(stat.S_IFREG, 4)
-        return Attributes(stat.S_IFDIR)
+            inode = self._inodes.setdefault(path, len(self._inodes) + 10)
+            return Attributes(stat.S_IFREG, 4, inode=inode, device=1)
+        inode = self._inodes.setdefault(path, len(self._inodes) + 10)
+        return Attributes(stat.S_IFDIR, inode=inode, device=1)
 
     def normalize(self, path):
         if self.symlink_path and path == self.symlink_path:
@@ -242,11 +254,15 @@ class FakeSftp:
 
     def open(self, path, mode):
         assert path == "/vault/fw.bin" or ".targethub-" in path
+        inode = self._inodes.setdefault(path, len(self._inodes) + 10)
         if "r" in mode:
-            return FakeSftpFile(b"data")
+            return FakeSftpFile(b"data", attrs=Attributes(stat.S_IFREG, 4, inode=inode, device=1))
         owner = self
 
         class Writable(FakeSftpFile):
+            def __init__(self):
+                super().__init__(b"", attrs=Attributes(stat.S_IFREG, 0, inode=inode, device=1))
+
             def __exit__(self, *_args):
                 owner.written = self.getvalue()
                 return False
@@ -357,7 +373,7 @@ def test_sftp_rejects_path_swap_after_open(runtime):
 
     class SwappedFile(FakeSftpFile):
         def stat(self):
-            return Attributes(stat.S_IFREG, 99)
+            return Attributes(stat.S_IFREG, 99, inode=999, device=1)
 
     fake.open = lambda _path, _mode: SwappedFile(b"data")
     with pytest.raises(ValueError, match="changed during open"):
@@ -365,8 +381,26 @@ def test_sftp_rejects_path_swap_after_open(runtime):
             fake,
             "/vault/fw.bin",
             "rb",
-            Attributes(stat.S_IFREG, 4),
+            Attributes(stat.S_IFREG, 4, inode=3, device=1),
         )
+
+
+def test_sftp_rejects_open_when_server_identity_missing(runtime):
+    class NoIdentitySftp(FakeSftp):
+        def lstat(self, path):
+            result = super().lstat(path)
+            result.st_ino = None
+            result.st_dev = None
+            return result
+
+        def open(self, path, mode):
+            file = super().open(path, mode)
+            file._attrs = Attributes(stat.S_IFREG, 4, inode=None, device=None)
+            return file
+
+    fake = NoIdentitySftp()
+    with pytest.raises(ValueError, match="stable file identity"):
+        runtime.SftpRuntime._open_sftp_file(fake, "/vault/fw.bin", "rb")
 
 
 def test_file_operation_errors_do_not_leak_exception_text(runtime, monkeypatch):

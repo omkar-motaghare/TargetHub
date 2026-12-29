@@ -3,7 +3,6 @@ import json
 
 import httpx
 import pytest
-
 from targethub_sdk import cli
 from targethub_sdk.client import TargetHubClient
 
@@ -57,7 +56,9 @@ def test_power_rejects_unknown_operation(capsys):
 
 
 def test_api_errors_exit_nonzero_with_message(capsys):
-    handler = lambda request: httpx.Response(409, json={"detail": "Target already reserved"})  # noqa: E731
+    def handler(_request):
+        return httpx.Response(409, json={"detail": "Target already reserved"})
+
     assert cli.main(["power", "s1", "on"], factory(handler)) == 1
     assert "Target already reserved" in capsys.readouterr().err
 
@@ -199,3 +200,68 @@ def test_notifications_and_health_commands(capsys):
     assert cli.main(["health", "BOARD", "--results", "--limit", "3"], factory(handler)) == 0
     assert ("POST", "/api/v1/notifications/read", {}) in seen
     assert ("GET", "/api/v1/targets/t1/health-check/results", {"limit": "3"}) in seen
+
+
+def test_files_open_with_password_stdin(capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO("secret\n"))
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path, request.content))
+        return httpx.Response(200, json={"connected": True})
+
+    assert cli.main(["files", "open", "s1", "--username", "alice", "--password-stdin"], factory(handler)) == 0
+    payload = json.loads(calls[0][2])
+    assert calls[0][:2] == ("POST", "/api/v1/sessions/s1/files/open")
+    assert payload == {"username": "alice", "password": "secret"}
+    assert json.loads(capsys.readouterr().out)["connected"] is True
+
+
+def test_files_list_upload_download_and_close(tmp_path, capsys):
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"abc")
+    destination = tmp_path / "nested" / "download.bin"
+    statuses = iter(
+        [
+            {"transfer_id": "u1", "status": "receiving"},
+            {"transfer_id": "u1", "status": "completed"},
+            {"transfer_id": "d1", "status": "ready"},
+        ]
+    )
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path, dict(request.url.params), request.content))
+        if request.url.path.endswith("/files") and request.method == "GET":
+            return httpx.Response(200, json={"path": "/", "entries": [], "truncated": False})
+        if request.url.path.endswith("/files/upload"):
+            return httpx.Response(202, json={"transfer_id": "u1", "status": "pending"})
+        if request.url.path.endswith("/upload-content"):
+            return httpx.Response(202, json={"transfer_id": "u1", "status": "staged"})
+        if request.url.path.endswith("/files/download"):
+            return httpx.Response(202, json={"transfer_id": "d1", "status": "pending"})
+        if request.url.path.endswith("/content"):
+            return httpx.Response(200, content=b"hello")
+        if request.url.path.endswith("/files/close"):
+            return httpx.Response(200, json={"connected": False})
+        if "/files/transfers/" in request.url.path and request.method == "GET":
+            return httpx.Response(200, json=next(statuses))
+        raise AssertionError(request.url.path)
+
+    assert cli.main(["files", "list", "s1", "--path", "/"], factory(handler)) == 0
+    assert json.loads(capsys.readouterr().out)["path"] == "/"
+
+    assert cli.main(["files", "upload", "s1", str(source), "/fw.bin", "--timeout", "2"], factory(handler)) == 0
+    upload_result = json.loads(capsys.readouterr().out)
+    assert upload_result["status"] == "completed"
+    upload_content = next(item for item in calls if item[1].endswith("/upload-content"))
+    assert upload_content[3] == b"abc"
+    assert upload_content[2] == {}
+
+    assert cli.main(["files", "download", "s1", "/fw.bin", str(destination), "--timeout", "2"], factory(handler)) == 0
+    download_result = json.loads(capsys.readouterr().out)
+    assert download_result["status"] == "completed"
+    assert destination.read_bytes() == b"hello"
+
+    assert cli.main(["files", "close", "s1"], factory(handler)) == 0
+    assert json.loads(capsys.readouterr().out) == {"connected": False}

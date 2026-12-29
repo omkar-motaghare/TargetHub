@@ -3884,27 +3884,57 @@ class SftpRuntime:
         return resolved
 
     @staticmethod
-    def _same_sftp_object(before, after) -> bool:
-        return (
-            stat.S_IFMT(before.st_mode) == stat.S_IFMT(after.st_mode)
-            and getattr(before, "st_uid", None) == getattr(after, "st_uid", None)
-            and getattr(before, "st_gid", None) == getattr(after, "st_gid", None)
-            and getattr(before, "st_size", None) == getattr(after, "st_size", None)
-            and getattr(before, "st_mtime", None) == getattr(after, "st_mtime", None)
-            and getattr(before, "st_ino", None) == getattr(after, "st_ino", None)
-        )
+    def _sftp_file_identity(attributes) -> tuple[int, int, int] | None:
+        mode = getattr(attributes, "st_mode", None)
+        inode = getattr(attributes, "st_ino", None)
+        device = getattr(attributes, "st_dev", None)
+        if (
+            not isinstance(mode, int)
+            or not stat.S_ISREG(mode)
+            or not isinstance(inode, int)
+            or inode <= 0
+            or not isinstance(device, int)
+            or device < 0
+        ):
+            return None
+        return (device, inode, stat.S_IFMT(mode))
 
     @classmethod
-    def _open_sftp_file(cls, sftp, remote: str, mode: str, attributes):
+    def _assert_handle_identity(
+        cls,
+        *,
+        expected,
+        path_attrs,
+        handle_attrs,
+    ) -> None:
+        expected_identity = cls._sftp_file_identity(expected)
+        path_identity = cls._sftp_file_identity(path_attrs)
+        handle_identity = cls._sftp_file_identity(handle_attrs)
+        if (
+            expected_identity is None
+            or path_identity is None
+            or handle_identity is None
+        ):
+            raise ValueError("SFTP server did not provide a stable file identity")
+        if not (
+            expected_identity == path_identity
+            and expected_identity == handle_identity
+        ):
+            raise ValueError("SFTP path changed during open")
+
+    @classmethod
+    def _open_sftp_file(cls, sftp, remote: str, mode: str, attributes=None):
         handle = sftp.open(remote, mode)
         try:
-            if not cls._same_sftp_object(attributes, handle.stat()):
-                raise ValueError("SFTP path changed during open")
             current = sftp.lstat(remote)
-            if stat.S_ISLNK(current.st_mode) or not cls._same_sftp_object(
-                attributes, current
-            ):
+            if stat.S_ISLNK(current.st_mode):
                 raise ValueError("SFTP symlink escape detected during open")
+            baseline = attributes if attributes is not None else current
+            cls._assert_handle_identity(
+                expected=baseline,
+                path_attrs=current,
+                handle_attrs=handle.stat(),
+            )
             if str(sftp.normalize(remote)) != posixpath.normpath(remote):
                 raise ValueError("SFTP symlink escape detected during open")
             return handle
@@ -3988,10 +4018,7 @@ class SftpRuntime:
                 config, str(params.get("source_url")), method="GET"
             ) as response:
                 reader = _HashingReader(response)
-                with channel.sftp.open(temporary, "xb") as destination:
-                    opened = channel.sftp.lstat(temporary)
-                    if not stat.S_ISREG(opened.st_mode):
-                        raise ValueError("SFTP upload did not create a regular file")
+                with self._open_sftp_file(channel.sftp, temporary, "xb") as destination:
                     self._assert_sftp_path(
                         channel.sftp, parent, directory=True
                     )
