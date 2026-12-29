@@ -158,9 +158,14 @@ export type ReservationPolicy = {
   max_duration_minutes: number
   max_advance_days: number
   max_active_reservations_per_user: number
+  max_active_sessions_per_reservation: number
   default_duration_minutes: number
   expiry_warning_minutes: number
   allow_extend_when_waitlisted: boolean
+  target_cooldown_minutes: number
+  blocked_weekdays: number[]
+  overview_waitlist_stale_minutes: number
+  overview_ending_soon_alert_count: number
   waitlist_entry_ttl_hours: number
   transcript_retention_days: number
   audit_retention_days: number
@@ -287,6 +292,8 @@ export type Agent = {
   enabled: boolean
   last_seen_at: string | null
   agent_version?: string | null
+  agent_build_id?: string | null
+  agent_sha256?: string | null
   platform?: string | null
   credential_prefix: string | null
   credential_created_at: string | null
@@ -422,9 +429,21 @@ export type SystemOverview = {
   targets: { total: number } & Record<string, number>
   reservations_active: number
   sessions_active: number
+  reservations_ending_soon: number
   waitlist_waiting: number
+  waitlist_processing: number
+  waitlist_fulfilled: number
+  waitlist_cancelled: number
+  waitlist_expired: number
+  waitlist_oldest_waiting_minutes: number | null
+  health_checks_enabled: number
+  health_checks_failing: number
+  targets_maintenance_by_check: number
+  file_transfers_active: number
+  file_transfers_ready: number
   users: { total: number; active: number }
   agents: { total: number; online: number; disabled: number }
+  issue_counts?: { total: number; errors: number; warnings: number }
   issues: SystemIssue[]
 }
 
@@ -510,7 +529,10 @@ export type UsageReport = {
     waiting: number
     cancelled: number
     expired: number
+    status_counts?: { fulfilled: number; waiting: number; cancelled: number; expired: number }
     average_wait_minutes: number | null
+    median_wait_minutes?: number | null
+    p95_wait_minutes?: number | null
     longest_wait_minutes: number | null
   }
 }

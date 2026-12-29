@@ -185,6 +185,8 @@ def heartbeat(
         request.hostname,
         request.resources,
         request.agent_version,
+        request.agent_build_id,
+        request.agent_sha256,
         request.platform,
         request.profiles,
     )

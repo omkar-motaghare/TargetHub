@@ -33,8 +33,10 @@ describe('Targets page', () => {
     vi.mocked(api.listReservations).mockResolvedValue([])
     vi.mocked(api.listSessions).mockResolvedValue([])
     vi.mocked(api.getPolicy).mockResolvedValue({
-      max_duration_minutes: 240, max_advance_days: 30, max_active_reservations_per_user: 0, default_duration_minutes: 60,
-      expiry_warning_minutes: 10, allow_extend_when_waitlisted: false, waitlist_entry_ttl_hours: 24,
+      max_duration_minutes: 240, max_advance_days: 30, max_active_reservations_per_user: 0, max_active_sessions_per_reservation: 4,
+      default_duration_minutes: 60, expiry_warning_minutes: 10, allow_extend_when_waitlisted: false,
+      target_cooldown_minutes: 0, blocked_weekdays: [], overview_waitlist_stale_minutes: 60, overview_ending_soon_alert_count: 5,
+      waitlist_entry_ttl_hours: 24,
       transcript_retention_days: 30, audit_retention_days: 365,
     })
   })

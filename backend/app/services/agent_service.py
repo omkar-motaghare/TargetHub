@@ -222,6 +222,8 @@ class AgentService:
         hostname: str | None,
         resources,
         agent_version: str | None = None,
+        agent_build_id: str | None = None,
+        agent_sha256: str | None = None,
         platform: str | None = None,
         profiles=None,
     ):
@@ -229,6 +231,8 @@ class AgentService:
             raise ConflictResource("Agent is disabled")
         agent.hostname = hostname or agent.hostname
         agent.agent_version = agent_version or agent.agent_version
+        agent.agent_build_id = agent_build_id or agent.agent_build_id
+        agent.agent_sha256 = agent_sha256 or agent.agent_sha256
         agent.platform = platform or agent.platform
         if profiles is not None:
             agent.profile_catalog = [

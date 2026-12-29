@@ -94,7 +94,13 @@ def enroll_agent(client, admin_token, name="lab-agent") -> tuple[str, str]:
 def heartbeat(client, agent_id, credential, resources: list[dict]) -> dict:
     response = client.post(
         f"/api/v1/agents/{agent_id}/heartbeat",
-        json={"hostname": "lab-host", "resources": resources},
+        json={
+            "hostname": "lab-host",
+            "resources": resources,
+            "agent_version": "0.3.0+sha.testbuild",
+            "agent_build_id": "sha.testbuild",
+            "agent_sha256": "a" * 64,
+        },
         headers=auth(credential),
     )
     assert response.status_code == 200, response.text

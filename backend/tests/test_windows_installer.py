@@ -132,7 +132,30 @@ def test_upgrade_script_preserves_agent_identity_and_updates_terminal_runtime():
 
 def test_upgrade_command_downloads_and_elevates_upgrade_script():
     content = UPGRADE_CMD.read_text(encoding="utf-8")
-    assert "fltmc >nul 2>&1" not in content
+    assert "fltmc >nul 2>&1" in content
+    assert "if errorlevel 1 (" in content
+    assert "Start-Process -FilePath '%ComSpec%' -Verb RunAs -WindowStyle Normal" in content
+    assert "call" in content
+    assert "%~f0" in content
+    assert "pause; exit 1" in content
     assert "/web/agent/upgrade.ps1" in content
     assert "--noproxy \"*\"" in content
     assert "powershell.exe -NoProfile -ExecutionPolicy Bypass -File" in content
+
+
+def test_upgrade_script_hash_matches_served_agent_runtime():
+    import hashlib
+    import re
+
+    script = UPGRADE_PS1.read_text(encoding="utf-8")
+    match = re.search(r"ExpectedAgentSha256\s*=\s*'([0-9a-f]{64})'", script)
+    assert match is not None, "upgrade.ps1 must pin a 64-character Agent SHA-256"
+    expected = match.group(1)
+    actual = hashlib.sha256((INSTALL_PS1.parent / "targethub_agent.py").read_bytes()).hexdigest()
+    assert expected == actual
+
+
+def test_upgrade_script_reports_build_identity_after_install():
+    content = UPGRADE_PS1.read_text(encoding="utf-8")
+    assert "--version" in content
+    assert "Agent SHA-256:" in content

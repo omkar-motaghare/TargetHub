@@ -19,6 +19,8 @@ class Agent(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     agent_version: Mapped[str | None] = mapped_column(String(32))
+    agent_build_id: Mapped[str | None] = mapped_column(String(64))
+    agent_sha256: Mapped[str | None] = mapped_column(String(64))
     platform: Mapped[str | None] = mapped_column(String(32))
     credential_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     credential_prefix: Mapped[str | None] = mapped_column(String(16))

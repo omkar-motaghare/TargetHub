@@ -27,7 +27,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-EXPECTED_HEAD = "20261228_02"
+EXPECTED_HEAD = "20261229_01"
 
 
 def _alembic_head() -> str:
@@ -109,6 +109,8 @@ def test_representative_records_can_be_created_after_migrations(tmp_path: Path):
         agent = Agent(name="lab-agent-01", hostname="lab-host", status="online", enabled=True)
         db.add_all([user, target, agent])
         db.flush()
+        agent.agent_build_id = "sha.testbuild"
+        agent.agent_sha256 = "a" * 64
 
         resource = AgentResource(
             agent_id=agent.id,
@@ -293,3 +295,25 @@ def test_file_transfer_migration_is_additive_and_reversible(tmp_path: Path):
     reverted = inspect(create_engine(db_url))
     assert "file_transfers" not in reverted.get_table_names()
     assert "agent_operations" in reverted.get_table_names()
+
+
+def test_agent_build_identity_migration_is_additive_and_reversible(tmp_path: Path):
+    db_path = tmp_path / "agent-build-identity.sqlite3"
+    db_url = f"sqlite:///{db_path}"
+    _run_alembic(db_url, "upgrade", "20261228_02")
+    before = inspect(create_engine(db_url))
+    before_columns = {column["name"] for column in before.get_columns("agents")}
+    assert "agent_build_id" not in before_columns
+    assert "agent_sha256" not in before_columns
+
+    _run_alembic(db_url, "upgrade", "head")
+    after = inspect(create_engine(db_url))
+    after_columns = {column["name"] for column in after.get_columns("agents")}
+    assert "agent_build_id" in after_columns
+    assert "agent_sha256" in after_columns
+
+    _run_alembic(db_url, "downgrade", "20261228_02")
+    reverted = inspect(create_engine(db_url))
+    reverted_columns = {column["name"] for column in reverted.get_columns("agents")}
+    assert "agent_build_id" not in reverted_columns
+    assert "agent_sha256" not in reverted_columns

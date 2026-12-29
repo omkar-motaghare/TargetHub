@@ -16,6 +16,8 @@ const agent: Agent = {
   enabled: true,
   last_seen_at: '2026-12-25T08:00:00Z',
   agent_version: '0.3.0',
+  agent_build_id: 'sha.1234abcd5678',
+  agent_sha256: 'b'.repeat(64),
   platform: 'linux',
   credential_prefix: 'agent_abc',
   credential_created_at: '2026-12-25T08:00:00Z',

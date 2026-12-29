@@ -231,6 +231,28 @@ For strict reservation exclusivity, ordinary users must not have interactive acc
 Agent/gateway host or direct access to the board VLAN. TargetHub protects the path it manages; VLAN,
 firewall, RDP/SSH and debugger-device restrictions protect the alternate paths.
 
+## Validation update — 2026-12-29
+
+The outstanding implementation blockers from the 2026-12-28 handoff were exercised and validated on
+`develop` with the current source state.
+
+- Backend full suite: `435 passed, 10 skipped, 1 deselected`.
+- Focused migration lifecycle: `backend/tests/test_migrations_lifecycle.py` passed (`7 passed`).
+- Focused Agent enrollment/build identity: `backend/tests/test_agent_enrollment.py` passed (`18 passed`).
+- Focused Windows installer + SFTP runtime checks passed in local venv (`13 passed, 6 skipped`).
+- Frontend tests/build passed in `node:22-alpine` (`89 passed`, production build successful).
+- VS Code extension tests/compile/package passed in `node:22-alpine` (`24 passed`, VSIX produced).
+- SDK Python tests passed (`36 passed`) after editable install in `.venv`.
+- Ruff check passed for backend/tests/tools/sdk and strict MkDocs build passed.
+- Runtime-only `npm audit --omit=dev` returned `0 vulnerabilities` for frontend and VS Code extension.
+
+Notes:
+
+- Host Node remains `v18.19.1`; frontend/extension validation requiring Vite/Vitest/vsce was executed
+  in Node 22 containers for parity with supported tooling.
+- This update does not claim public TLS issuance or real-hardware qualification completion; those remain
+  explicit manual release gates.
+
 ## Handoff order for the next agent
 
 1. Checkout `wip/browser-file-transfer-handoff`.

@@ -2,7 +2,26 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { __reset, state } from 'vscode'
 
 import { HubClient } from './client'
-import { activate, serialTerminal, signOut } from './extension'
+import { activate, deactivate, serialTerminal, signOut } from './extension'
+
+vi.mock('node:fs/promises', () => {
+  const files = new Map<string, string>()
+  return {
+    mkdir: vi.fn(async () => undefined),
+    readFile: vi.fn(async (path: string) => {
+      const key = String(path)
+      if (!files.has(key)) {
+        const error = Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+        throw error
+      }
+      return files.get(key)
+    }),
+    writeFile: vi.fn(async (path: string, data: string) => {
+      files.set(String(path), String(data))
+    }),
+    __files: files,
+  }
+})
 
 class FakeSocket {
   private handlers = new Map<string, Array<(...args: unknown[]) => void>>()
@@ -214,4 +233,155 @@ it('registers new file-transfer and debugger commands', () => {
   activate(context as never)
   expect(state.commands.has('targethub.files')).toBe(true)
   expect(state.commands.has('targethub.debugger')).toBe(true)
+})
+
+it('runs debugger flow with deploy, tunnel and launch configuration', async () => {
+  const fs = await import('node:fs/promises') as unknown as { __files: Map<string, string> }
+  fs.__files.clear()
+
+  const requests: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      requests.push(`${method} ${url}`)
+      if (url.endsWith('/auth/me')) return new Response(JSON.stringify({ username: 'omkar' }))
+      if (url.endsWith('/targets')) return new Response(JSON.stringify([{ id: 't1', name: 'BOARD-1', enabled: true }]))
+      if (url.includes('/reservations?status=active')) {
+        return new Response(JSON.stringify([{ id: 'r1', target_id: 't1', user_id: 'omkar', status: 'active', ends_at: '2030-01-01T00:00:00Z' }]))
+      }
+      if (url.endsWith('/artifacts')) return new Response(JSON.stringify([{ id: 'a1', name: 'fw.bin', size_bytes: 10, description: 'fw' }]))
+      if (url.endsWith('/sessions') && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}'))
+        return new Response(JSON.stringify({ id: body.capability_type === 'deploy' ? 's-deploy' : 's-gdb', target_id: 't1', capability_type: body.capability_type, status: 'active' }))
+      }
+      if (url.endsWith('/execute')) return new Response(JSON.stringify({ message: 'ok', data: {} }))
+      if (url.endsWith('/sessions/s-deploy/close') || url.endsWith('/sessions/s-gdb/close')) {
+        return new Response(JSON.stringify({ id: 'closed', status: 'closed' }))
+      }
+      if (url.endsWith('/sessions')) return new Response(JSON.stringify([]))
+      return new Response(JSON.stringify({}))
+    }),
+  )
+
+  const context = {
+    secrets: {
+      get: vi.fn(async () => 'token'),
+      store: vi.fn(),
+      delete: vi.fn(),
+    },
+    subscriptions: [],
+  }
+  activate(context as never)
+
+  state.picks.push({ label: 'BOARD-1', id: 'r1' })
+  state.picks.push({ label: 'Deploy from artifact' })
+  state.picks.push({ label: 'fw.bin', id: 'a1' })
+  state.inputs.push('${workspaceFolder}/build/firmware.elf')
+
+  await state.commands.get('targethub.debugger')?.()
+
+  expect(state.debugStarts.length).toBe(1)
+  expect(state.debugStarts[0].config).toBe('TargetHub Debug BOARD-1')
+  const launch = fs.__files.get('/workspace/.vscode/launch.json')
+  expect(launch).toContain('"type": "cortex-debug"')
+  expect(launch).toContain('"servertype": "external"')
+  expect(launch).toContain('"gdbTarget": "127.0.0.1:')
+  expect(launch).toContain('"executable": "${workspaceFolder}/build/firmware.elf"')
+  expect(requests.some((entry) => entry.includes('/sessions/s-deploy/close'))).toBe(true)
+})
+
+it('cleans up gdb session when VS Code debug start fails', async () => {
+  state.debugStartResult = false
+  const fs = await import('node:fs/promises') as unknown as { __files: Map<string, string> }
+  fs.__files.clear()
+
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    requests.push(`${init?.method ?? 'GET'} ${url}`)
+    if (url.endsWith('/auth/me')) return new Response(JSON.stringify({ username: 'omkar' }))
+    if (url.endsWith('/targets')) return new Response(JSON.stringify([{ id: 't1', name: 'BOARD-1', enabled: true }]))
+    if (url.includes('/reservations?status=active')) return new Response(JSON.stringify([{ id: 'r1', target_id: 't1', user_id: 'omkar', status: 'active' }]))
+    if (url.endsWith('/sessions') && (init?.method ?? 'GET') === 'POST') {
+      return new Response(JSON.stringify({ id: 's-gdb', target_id: 't1', capability_type: 'gdb', status: 'active' }))
+    }
+    if (url.endsWith('/sessions/s-gdb/close')) return new Response(JSON.stringify({ id: 's-gdb', status: 'closed' }))
+    return new Response(JSON.stringify([]))
+  }))
+
+  const context = {
+    secrets: { get: vi.fn(async () => 'token'), store: vi.fn(), delete: vi.fn() },
+    subscriptions: [],
+  }
+  activate(context as never)
+  state.picks.push({ label: 'BOARD-1', id: 'r1' })
+  state.picks.push({ label: 'Skip deploy' })
+  state.inputs.push('${workspaceFolder}/build/firmware.elf')
+
+  await state.commands.get('targethub.debugger')?.()
+  expect(requests.some((entry) => entry.includes('/sessions/s-gdb/close'))).toBe(true)
+})
+
+it('rejects malformed launch.json without erasing it', async () => {
+  const fs = await import('node:fs/promises') as unknown as { __files: Map<string, string>; writeFile: any }
+  fs.__files.clear()
+  fs.__files.set('/workspace/.vscode/launch.json', '{oops')
+  const writeSpy = vi.mocked(fs.writeFile)
+  writeSpy.mockClear()
+
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith('/auth/me')) return new Response(JSON.stringify({ username: 'omkar' }))
+    if (url.endsWith('/targets')) return new Response(JSON.stringify([{ id: 't1', name: 'BOARD-1', enabled: true }]))
+    if (url.includes('/reservations?status=active')) return new Response(JSON.stringify([{ id: 'r1', target_id: 't1', user_id: 'omkar', status: 'active' }]))
+    if (url.endsWith('/sessions') && (init?.method ?? 'GET') === 'POST') return new Response(JSON.stringify({ id: 's-gdb', target_id: 't1', capability_type: 'gdb', status: 'active' }))
+    if (url.endsWith('/sessions/s-gdb/close')) return new Response(JSON.stringify({ id: 's-gdb', status: 'closed' }))
+    return new Response(JSON.stringify([]))
+  }))
+
+  const context = {
+    secrets: { get: vi.fn(async () => 'token'), store: vi.fn(), delete: vi.fn() },
+    subscriptions: [],
+  }
+  activate(context as never)
+  state.picks.push({ label: 'BOARD-1', id: 'r1' })
+  state.picks.push({ label: 'Skip deploy' })
+  state.inputs.push('${workspaceFolder}/build/firmware.elf')
+
+  await state.commands.get('targethub.debugger')?.()
+  expect(writeSpy).not.toHaveBeenCalled()
+})
+
+it('cleans up on debug termination and extension deactivation', async () => {
+  const fs = await import('node:fs/promises') as unknown as { __files: Map<string, string> }
+  fs.__files.clear()
+
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    requests.push(`${init?.method ?? 'GET'} ${url}`)
+    if (url.endsWith('/auth/me')) return new Response(JSON.stringify({ username: 'omkar' }))
+    if (url.endsWith('/targets')) return new Response(JSON.stringify([{ id: 't1', name: 'BOARD-1', enabled: true }]))
+    if (url.includes('/reservations?status=active')) return new Response(JSON.stringify([{ id: 'r1', target_id: 't1', user_id: 'omkar', status: 'active' }]))
+    if (url.endsWith('/sessions') && (init?.method ?? 'GET') === 'POST') return new Response(JSON.stringify({ id: 's-gdb', target_id: 't1', capability_type: 'gdb', status: 'active' }))
+    if (url.endsWith('/sessions/s-gdb/close')) return new Response(JSON.stringify({ id: 's-gdb', status: 'closed' }))
+    return new Response(JSON.stringify([]))
+  }))
+
+  const context = {
+    secrets: { get: vi.fn(async () => 'token'), store: vi.fn(), delete: vi.fn() },
+    subscriptions: [],
+  }
+  activate(context as never)
+  state.picks.push({ label: 'BOARD-1', id: 'r1' })
+  state.picks.push({ label: 'Skip deploy' })
+  state.inputs.push('${workspaceFolder}/build/firmware.elf')
+  await state.commands.get('targethub.debugger')?.()
+
+  state.debugTerminateListeners[0]?.({ name: 'TargetHub Debug BOARD-1' })
+  await vi.waitFor(() => expect(requests.some((entry) => entry.includes('/sessions/s-gdb/close'))).toBe(true))
+
+  await deactivate()
 })

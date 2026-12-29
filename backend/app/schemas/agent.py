@@ -367,7 +367,9 @@ class AgentSigningKeyResponse(BaseModel):
 
 class AgentHeartbeat(BaseModel):
     hostname: str | None = Field(default=None, max_length=255)
-    agent_version: str | None = Field(default=None, max_length=32)
+    agent_version: str | None = Field(default=None, max_length=64)
+    agent_build_id: str | None = Field(default=None, max_length=64)
+    agent_sha256: str | None = Field(default=None, max_length=64)
     platform: str | None = Field(default=None, max_length=32)
     resources: list[AgentResourceCreate] = Field(default_factory=list, max_length=512)
     profiles: list[AgentProfileSummary] = Field(default_factory=list, max_length=256)
@@ -413,6 +415,8 @@ class AgentResponse(BaseModel):
     enabled: bool
     last_seen_at: datetime | None
     agent_version: str | None = None
+    agent_build_id: str | None = None
+    agent_sha256: str | None = None
     platform: str | None = None
     credential_prefix: str | None = None
     credential_created_at: datetime | None = None

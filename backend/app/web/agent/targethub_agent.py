@@ -50,6 +50,9 @@ from glob import glob
 from pathlib import Path
 
 AGENT_VERSION = "0.3.0"
+AGENT_BUILD_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+AGENT_BUILD_ID = f"sha.{AGENT_BUILD_SHA256[:12]}"
+AGENT_VERSION_LABEL = f"{AGENT_VERSION}+{AGENT_BUILD_ID}"
 IS_WINDOWS = sys.platform.startswith("win")
 IS_LINUX = sys.platform.startswith("linux")
 
@@ -1087,7 +1090,9 @@ def heartbeat(
         {
             "hostname": socket.gethostname(),
             "resources": resources if resources is not None else discover_resources(config),
-            "agent_version": AGENT_VERSION,
+            "agent_version": AGENT_VERSION_LABEL,
+            "agent_build_id": AGENT_BUILD_ID,
+            "agent_sha256": AGENT_BUILD_SHA256,
             "platform": sys.platform,
             "profiles": summarize_profiles(config),
         },
@@ -3884,20 +3889,35 @@ class SftpRuntime:
         return resolved
 
     @staticmethod
-    def _sftp_file_identity(attributes) -> tuple[int, int, int] | None:
+    def _sftp_file_identity(attributes) -> tuple[str, tuple[int, ...]] | None:
         mode = getattr(attributes, "st_mode", None)
+        if not isinstance(mode, int) or not stat.S_ISREG(mode):
+            return None
         inode = getattr(attributes, "st_ino", None)
         device = getattr(attributes, "st_dev", None)
+        if isinstance(inode, int) and inode > 0 and isinstance(device, int) and device >= 0:
+            return ("strong", (device, inode, stat.S_IFMT(mode)))
+        size = getattr(attributes, "st_size", None)
+        modified = getattr(attributes, "st_mtime", None)
+        uid = getattr(attributes, "st_uid", None)
+        gid = getattr(attributes, "st_gid", None)
         if (
-            not isinstance(mode, int)
-            or not stat.S_ISREG(mode)
-            or not isinstance(inode, int)
-            or inode <= 0
-            or not isinstance(device, int)
-            or device < 0
+            not isinstance(size, int)
+            or size < 0
+            or not isinstance(modified, int)
+            or modified < 0
         ):
             return None
-        return (device, inode, stat.S_IFMT(mode))
+        return (
+            "weak",
+            (
+                stat.S_IFMT(mode),
+                size,
+                modified,
+                uid if isinstance(uid, int) and uid >= 0 else -1,
+                gid if isinstance(gid, int) and gid >= 0 else -1,
+            ),
+        )
 
     @classmethod
     def _assert_handle_identity(
@@ -3910,16 +3930,11 @@ class SftpRuntime:
         expected_identity = cls._sftp_file_identity(expected)
         path_identity = cls._sftp_file_identity(path_attrs)
         handle_identity = cls._sftp_file_identity(handle_attrs)
-        if (
-            expected_identity is None
-            or path_identity is None
-            or handle_identity is None
-        ):
+        if expected_identity is None or path_identity is None or handle_identity is None:
             raise ValueError("SFTP server did not provide a stable file identity")
-        if not (
-            expected_identity == path_identity
-            and expected_identity == handle_identity
-        ):
+        if expected_identity[0] != path_identity[0] or expected_identity[0] != handle_identity[0]:
+            raise ValueError("SFTP server did not provide a stable file identity")
+        if not (expected_identity[1] == path_identity[1] and expected_identity[1] == handle_identity[1]):
             raise ValueError("SFTP path changed during open")
 
     @classmethod
@@ -4386,7 +4401,7 @@ def main() -> int:
         action="store_true",
         help="exchange the enrollment token for a credential, save it, and exit",
     )
-    parser.add_argument("--version", action="version", version=f"targethub-agent {AGENT_VERSION}")
+    parser.add_argument("--version", action="version", version=f"targethub-agent {AGENT_VERSION_LABEL}")
     args = parser.parse_args()
     # journald / the Windows task log capture stderr and add timestamps.
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
@@ -4428,7 +4443,7 @@ def main() -> int:
 
     log.info(
         "TargetHub Agent %s running as %s on %s (serial backend: %s)",
-        AGENT_VERSION,
+        AGENT_VERSION_LABEL,
         config["agent_id"],
         sys.platform,
         "pyserial" if _pyserial is not None else "termios",

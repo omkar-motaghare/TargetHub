@@ -588,7 +588,11 @@ export default function AdminAgents() {
                       Host: {agent.hostname || 'unknown-host'}
                       {agent.platform ? ` · ${agent.platform}` : ''}
                       {agent.agent_version ? ` · agent ${agent.agent_version}` : ''}
+                      {agent.agent_build_id ? ` · build ${agent.agent_build_id}` : ''}
                     </div>
+                    {agent.agent_sha256 && (
+                      <div className="muted small mono">sha256 {agent.agent_sha256}</div>
+                    )}
                     <div className="muted">Last seen: {prettyDate(agent.last_seen_at)}</div>
                   </div>
                   <span className={`badge ${online ? 'available' : 'disabled'}`}>{agent.enabled ? agent.status : 'disabled'}</span>

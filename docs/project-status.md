@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Core API/domain | Implemented | Users/RBAC, targets, capabilities, reservations, sessions, agents, waitlist, teams, artifacts, audit, reports and health checks |
 | React UI | Implemented | Includes responsive target tiles, reservation actions, administration, reports and health-check views |
-| PostgreSQL/Alembic | Implemented | Fresh installs and the 0.1 → 0.2 staged upgrade verified; current head is `20261228_01` |
+| PostgreSQL/Alembic | Implemented | Fresh installs and the 0.1 → 0.2 staged upgrade verified; current head is `20261229_01` |
 | Windows server installer | Pilot-ready | Installs Docker Desktop, starts stack, repairs configuration, creates firewall/startup task and performs health checks |
 | Linux server installer | Pilot-ready | Installs Docker Engine/Compose on supported APT distributions and enables reboot persistence |
 | Linux/Raspberry Pi agent | Implemented and partially field-verified | Persistent Pi 5 Yocto service passed two reboot tests, real FTDI serial and SSH tunnel |
@@ -20,7 +20,7 @@
 | Deployment | Implemented, hardware qualification pending | Arbitrary artifact upload/URL, checksum enforcement and project-specific Agent commands |
 | SSH/Telnet/HTTP/GDB tunnels | Implemented and SSH field-verified | CLI → WebSocket → Agent → fixed TCP destination; Telnet/HTTP/GDB field validation remains manual |
 | Browser SSH/Telnet terminals | Implemented, hardware qualification pending | Agent-terminated xterm sessions with SSH pinning, sealed auth, no transcript, persistent generation fencing and bounded resume |
-| CI/release | Present | CI/release workflows are implemented and quality-gated; public GitHub workflow evidence still needs a clean run after the next push |
+| CI/release | Present | CI/release workflows are implemented and quality-gated; local release gates passed on 2026-12-29 (backend/full tests, frontend build/tests, extension build/tests/package, SDK tests, Ruff, strict MkDocs) |
 | Operations | Implemented, field hardening ongoing | Backup, restore, blue/green upgrade and restart persistence verified; public HTTPS and scheduled backup policy remain deployment-specific |
 
 ## Confirmed manual evidence
@@ -35,9 +35,11 @@
   FTDI serial and SSH tunnel traffic passed through TargetHub.
 - The Pi Agent recovered after two reboots with the same config credential and stable SSH host key.
 - A 0.1.0 production-style PostgreSQL backup was restored and migrated to 0.2.0 while preserving all users.
-- Current terminal release validation: 399 backend tests, 83 frontend tests, production frontend build,
-  Ruff and migration/diff checks passed. Browser terminal security review and implementation review
-  passed; real RIG browser SSH/Telnet qualification remains pending.
+- Current terminal release validation (2026-12-29): 435 backend tests passed (10 skipped, 1 deselected),
+  89 frontend tests passed plus production build (Node 22 container), VS Code extension tests passed
+  (24) plus compile/package (Node 22 container), SDK tests passed (36), Ruff passed and strict MkDocs
+  build passed. Browser terminal security review and implementation review passed; real RIG browser
+  SSH/Telnet qualification remains pending.
 - The running `targethub02` Linux stack was rebuilt, migrated and verified healthy at Alembic head
   `20261228_01`; the `/terminal/ws` endpoint responded through the live container.
 

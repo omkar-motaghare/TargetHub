@@ -377,6 +377,26 @@ def test_offline_agent_reconnects_to_online_on_heartbeat():
     assert updated.status == "online"
 
 
+def test_heartbeat_records_build_identity_fields():
+    repository = FakeRepository()
+    service = AgentService(repository)
+
+    _enrollment, token = service.create_enrollment("agent-build")
+    agent, _ = service.enroll(token, "linux-host")
+
+    updated = service.heartbeat(
+        agent,
+        "linux-host",
+        [],
+        agent_version="0.3.0+sha.1234abcd",
+        agent_build_id="sha.1234abcd",
+        agent_sha256="b" * 64,
+    )
+    assert updated.agent_version == "0.3.0+sha.1234abcd"
+    assert updated.agent_build_id == "sha.1234abcd"
+    assert updated.agent_sha256 == "b" * 64
+
+
 def test_enroll_loses_race_when_token_already_claimed():
     repository = FakeRepository()
     service = AgentService(repository)

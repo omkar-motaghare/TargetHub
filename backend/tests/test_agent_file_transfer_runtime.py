@@ -199,12 +199,14 @@ def test_ftp_requires_explicit_plaintext_opt_in(runtime, monkeypatch):
 
 
 class Attributes:
-    def __init__(self, mode, size=0, modified=1, inode=1, device=1):
+    def __init__(self, mode, size=0, modified=1, inode=1, device=1, uid=1000, gid=1000):
         self.st_mode = mode
         self.st_size = size
         self.st_mtime = modified
         self.st_ino = inode
         self.st_dev = device
+        self.st_uid = uid
+        self.st_gid = gid
 
 
 class FakeSftpFile(io.BytesIO):
@@ -386,21 +388,72 @@ def test_sftp_rejects_path_swap_after_open(runtime):
 
 
 def test_sftp_rejects_open_when_server_identity_missing(runtime):
-    class NoIdentitySftp(FakeSftp):
+    class NoStableIdentitySftp(FakeSftp):
         def lstat(self, path):
             result = super().lstat(path)
             result.st_ino = None
             result.st_dev = None
+            result.st_mtime = None
             return result
 
         def open(self, path, mode):
             file = super().open(path, mode)
-            file._attrs = Attributes(stat.S_IFREG, 4, inode=None, device=None)
+            file._attrs = Attributes(
+                stat.S_IFREG,
+                4,
+                inode=None,
+                device=None,
+                modified=None,
+            )
             return file
 
-    fake = NoIdentitySftp()
+    fake = NoStableIdentitySftp()
     with pytest.raises(ValueError, match="stable file identity"):
         runtime.SftpRuntime._open_sftp_file(fake, "/vault/fw.bin", "rb")
+
+
+def test_sftp_allows_weak_identity_when_stable_and_rejects_when_changed(runtime):
+    class WeakIdentitySftp(FakeSftp):
+        def lstat(self, path):
+            result = super().lstat(path)
+            result.st_ino = None
+            result.st_dev = None
+            if path.endswith("fw.bin"):
+                result.st_mtime = 111
+                result.st_uid = 2000
+                result.st_gid = 3000
+            return result
+
+        def open(self, path, mode):
+            self._inodes.setdefault(path, len(self._inodes) + 10)
+            if "r" in mode:
+                return FakeSftpFile(
+                    b"data",
+                    attrs=Attributes(
+                        stat.S_IFREG,
+                        4,
+                        inode=None,
+                        device=None,
+                        modified=111,
+                        uid=2000,
+                        gid=3000,
+                    ),
+                )
+            return super().open(path, mode)
+
+    weak = WeakIdentitySftp()
+    with runtime.SftpRuntime._open_sftp_file(weak, "/vault/fw.bin", "rb") as handle:
+        assert handle.read() == b"data"
+
+    class ChangedWeakIdentitySftp(WeakIdentitySftp):
+        def open(self, path, mode):
+            handle = super().open(path, mode)
+            handle._attrs.st_mtime = 999
+            return handle
+
+    changed = ChangedWeakIdentitySftp()
+    with pytest.raises(ValueError, match="changed during open"):
+        runtime.SftpRuntime._open_sftp_file(changed, "/vault/fw.bin", "rb")
 
 
 def test_file_operation_errors_do_not_leak_exception_text(runtime, monkeypatch):

@@ -13,6 +13,10 @@ const DURATIONS = ['30', '60', '120', '240']
 const FILE_TRANSFER_TERMINAL = new Set(['completed', 'failed', 'cancelled', 'expired', 'ready'])
 
 type FileProtocol = 'ftp' | 'sftp'
+type ActiveDebugSession = { tunnel: ActiveTunnel; hub: HubClient; sessionId: string }
+
+let activeTunnel: ActiveTunnel | undefined
+const activeDebug = new Map<string, ActiveDebugSession>()
 
 async function client(context: vscode.ExtensionContext): Promise<HubClient> {
   const url = vscode.workspace.getConfiguration('targethub').get<string>('url', 'http://127.0.0.1:5051')
@@ -78,10 +82,37 @@ async function loadLaunchJson(path: string): Promise<Record<string, unknown>> {
     const raw = await readFile(path, 'utf-8')
     const parsed = JSON.parse(raw)
     if (typeof parsed === 'object' && parsed !== null) return parsed as Record<string, unknown>
-  } catch {
-    return { version: '0.2.0', configurations: [] }
+    throw new Error('Malformed launch.json: expected a JSON object at root')
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'ENOENT') {
+      return { version: '0.2.0', configurations: [] }
+    }
+    if (error instanceof SyntaxError) {
+      throw new Error('Malformed launch.json: fix JSON syntax manually before starting debugger')
+    }
+    throw error
   }
-  return { version: '0.2.0', configurations: [] }
+}
+
+async function closeActiveDebugSession(name: string): Promise<void> {
+  const active = activeDebug.get(name)
+  if (!active) return
+  activeDebug.delete(name)
+  active.tunnel.dispose()
+  try {
+    await active.hub.closeSession(active.sessionId)
+  } catch {
+    // best-effort cleanup during teardown
+  }
+}
+
+async function closeAllDebugSessions(): Promise<void> {
+  const names = [...activeDebug.keys()]
+  for (const name of names) await closeActiveDebugSession(name)
+}
+
+function cortexDebugAvailable(): boolean {
+  return Boolean(vscode.extensions.getExtension('marus25.cortex-debug'))
 }
 
 export async function signOut(context: vscode.ExtensionContext, hub: HubClient): Promise<void> {
@@ -518,17 +549,17 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.createTerminal({ name, pty: serialTerminal(hub, session.id, name) }).show()
   })
 
-  let tunnel: ActiveTunnel | undefined
+  activeTunnel = undefined
   register('targethub.tunnel', async () => {
-    if (tunnel) {
+    if (activeTunnel) {
       const stop = await vscode.window.showWarningMessage(
-        `TargetHub: tunnel is already listening on 127.0.0.1:${tunnel.port}`,
+        `TargetHub: tunnel is already listening on 127.0.0.1:${activeTunnel.port}`,
         { modal: true },
         'Stop existing tunnel',
       )
       if (stop) {
-        tunnel.dispose()
-        tunnel = undefined
+        activeTunnel.dispose()
+        activeTunnel = undefined
       }
       return
     }
@@ -540,16 +571,16 @@ export function activate(context: vscode.ExtensionContext): void {
       validateInput: (value) => (!value || /^\d+$/.test(value) ? undefined : 'Enter a valid port'),
     })
     if (portText === undefined) return
-    tunnel = await startTunnel(hub, session.id, portText ? Number.parseInt(portText, 10) : 0, output)
+    activeTunnel = await startTunnel(hub, session.id, portText ? Number.parseInt(portText, 10) : 0, output)
     context.subscriptions.push({
       dispose: () => {
-        tunnel?.dispose()
-        tunnel = undefined
+        activeTunnel?.dispose()
+        activeTunnel = undefined
       },
     })
-    output.appendLine(`[targethub] listening on 127.0.0.1:${tunnel.port}`)
+    output.appendLine(`[targethub] listening on 127.0.0.1:${activeTunnel.port}`)
     output.show(true)
-    void vscode.window.showInformationMessage(`TargetHub: tunnel ready on 127.0.0.1:${tunnel.port}`)
+    void vscode.window.showInformationMessage(`TargetHub: tunnel ready on 127.0.0.1:${activeTunnel.port}`)
   })
 
   register('targethub.deploy', async () => {
@@ -758,20 +789,17 @@ export function activate(context: vscode.ExtensionContext): void {
     void vscode.window.showInformationMessage(`TargetHub: file session closed for ${session.label}`)
   })
 
-  const activeDebug = new Map<string, { tunnel: ActiveTunnel; hub: HubClient; sessionId: string }>()
   context.subscriptions.push(
     vscode.debug.onDidTerminateDebugSession((ended) => {
-      const key = ended.name
-      const active = activeDebug.get(key)
-      if (!active) return
-      active.tunnel.dispose()
-      void active.hub.closeSession(active.sessionId).catch(() => undefined)
-      activeDebug.delete(key)
+      void closeActiveDebugSession(ended.name)
     }),
   )
 
   register('targethub.debugger', async () => {
     const hub = await client(context)
+    if (!cortexDebugAvailable()) {
+      throw new Error('Cortex-Debug extension (marus25.cortex-debug) is required but not installed')
+    }
     const reservation = await pickReservation(hub, 'Reservation for debugger session')
     if (!reservation) return
 
@@ -844,9 +872,7 @@ export function activate(context: vscode.ExtensionContext): void {
       activeDebug.set(name, { tunnel, hub, sessionId: gdbSession.id })
       const started = await vscode.debug.startDebugging(folder, name)
       if (!started) {
-        activeDebug.delete(name)
-        tunnel.dispose()
-        await hub.closeSession(gdbSession.id)
+        await closeActiveDebugSession(name)
         throw new Error('VS Code failed to start Cortex-Debug')
       }
       void vscode.window.showInformationMessage(`TargetHub: debugger ready on 127.0.0.1:${tunnel.port}`)
@@ -855,6 +881,16 @@ export function activate(context: vscode.ExtensionContext): void {
       await hub.closeSession(gdbSession.id).catch(() => undefined)
       throw error
     }
+  })
+
+  context.subscriptions.push({
+    dispose: () => {
+      void closeAllDebugSessions()
+      if (activeTunnel) {
+        activeTunnel.dispose()
+        activeTunnel = undefined
+      }
+    },
   })
 }
 
@@ -869,4 +905,10 @@ async function pickSession(sessions: Session[], placeHolder: string) {
   )
 }
 
-export function deactivate(): void {}
+export async function deactivate(): Promise<void> {
+  await closeAllDebugSessions()
+  if (activeTunnel) {
+    activeTunnel.dispose()
+    activeTunnel = undefined
+  }
+}
