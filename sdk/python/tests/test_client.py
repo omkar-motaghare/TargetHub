@@ -275,6 +275,8 @@ def test_system_overview_helpers():
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path))
+        if request.url.path.endswith("/issues"):
+            return httpx.Response(200, json={"items": [], "total": 1})
         if request.url.path.endswith("/overview.csv"):
             return httpx.Response(200, text="targets_total\n1\n")
         return httpx.Response(200, json={"targets": {"total": 1}, "issues": []})
@@ -282,9 +284,11 @@ def test_system_overview_helpers():
     client = TargetHubClient("http://hub", transport=httpx.MockTransport(handler))
     assert client.system_overview()["targets"]["total"] == 1
     assert client.system_overview_csv() == "targets_total\n1\n"
+    assert client.system_issues(severity="error", offset=1, limit=2)["total"] == 1
     assert seen == [
         ("GET", "/api/v1/system/overview"),
         ("GET", "/api/v1/system/overview.csv"),
+        ("GET", "/api/v1/system/issues"),
     ]
 
 

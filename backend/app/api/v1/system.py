@@ -59,6 +59,29 @@ def _issue(severity: Literal["error", "warning"], message: str) -> dict[str, Any
     return Issue(severity=severity, message=message).model_dump()
 
 
+def _apply_issue_filters(
+    issues: list[dict[str, Any]],
+    *,
+    severity: Literal["error", "warning", "all"] = "all",
+    offset: int = 0,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    selected = issues
+    if severity != "all":
+        selected = [item for item in selected if item.get("severity") == severity]
+    start = max(offset, 0)
+    end = start + max(limit, 0)
+    return selected[start:end]
+
+
+def _issue_counts(issues: list[dict[str, Any]]) -> dict[str, int]:
+    return {
+        "total": len(issues),
+        "errors": sum(1 for item in issues if item.get("severity") == "error"),
+        "warnings": sum(1 for item in issues if item.get("severity") == "warning"),
+    }
+
+
 def _capability_issues(db: Session) -> list[Issue]:
     issues: list[Issue] = []
     agents = {agent.id: agent for agent in db.scalars(select(Agent)).all()}
@@ -133,7 +156,12 @@ def _health_check_issues(db: Session) -> list[Issue]:
 
 
 @router.get("/overview")
-def overview(db: DB, _admin=Depends(require_role("admin"))) -> dict[str, Any]:
+def overview(
+    db: DB,
+    severity: Literal["error", "warning", "all"] = "all",
+    issues_limit: int = 50,
+    _admin=Depends(require_role("admin")),
+) -> dict[str, Any]:
     AgentService(AgentRepository(db)).mark_stale_offline()
     now = datetime.now(UTC)
     policy = LabSettings(db).policy()
@@ -241,13 +269,18 @@ def overview(db: DB, _admin=Depends(require_role("admin"))) -> dict[str, Any]:
                 ),
             )
         )
-    payload["issues"] = issues
+    payload["issue_counts"] = _issue_counts(issues)
+    payload["issues"] = _apply_issue_filters(issues, severity=severity, limit=issues_limit)
     return payload
 
 
 @router.get("/overview.csv")
-def overview_csv(db: DB, _admin=Depends(require_role("admin"))) -> Response:
-    body = overview(db, _admin)
+def overview_csv(
+    db: DB,
+    severity: Literal["error", "warning", "all"] = "all",
+    _admin=Depends(require_role("admin")),
+) -> Response:
+    body = overview(db, severity=severity, issues_limit=100000, _admin=_admin)
     row = {
         "version": body["version"],
         "environment": body["environment"],
@@ -278,6 +311,27 @@ def overview_csv(db: DB, _admin=Depends(require_role("admin"))) -> Response:
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="targethub-overview-{stamp}.csv"'},
     )
+
+
+@router.get("/issues")
+def issues(
+    db: DB,
+    severity: Literal["error", "warning", "all"] = "all",
+    offset: int = 0,
+    limit: int = 100,
+    _admin=Depends(require_role("admin")),
+) -> dict[str, Any]:
+    body = overview(db, severity="all", issues_limit=100000, _admin=_admin)
+    all_issues = body["issues"]
+    filtered_total = len(_apply_issue_filters(all_issues, severity=severity, limit=100000))
+    return {
+        "items": _apply_issue_filters(all_issues, severity=severity, offset=offset, limit=limit),
+        "total": filtered_total,
+        "offset": offset,
+        "limit": limit,
+        "severity": severity,
+        "counts": _issue_counts(all_issues),
+    }
 
 
 @router.post("/power-check")

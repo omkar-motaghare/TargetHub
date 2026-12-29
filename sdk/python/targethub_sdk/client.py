@@ -540,11 +540,33 @@ class TargetHubClient:
 
     # ------------------------------------------------------------------ admin
 
-    def system_overview(self) -> dict[str, Any]:
-        return self._request("GET", "/system/overview")
+    def system_overview(
+        self,
+        *,
+        severity: str = "all",
+        issues_limit: int = 50,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/system/overview",
+            params={"severity": severity, "issues_limit": issues_limit},
+        )
 
-    def system_overview_csv(self) -> str:
-        return self._request("GET", "/system/overview.csv", raw=True)
+    def system_overview_csv(self, *, severity: str = "all") -> str:
+        return self._request("GET", "/system/overview.csv", params={"severity": severity}, raw=True)
+
+    def system_issues(
+        self,
+        *,
+        severity: str = "all",
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/system/issues",
+            params={"severity": severity, "offset": offset, "limit": limit},
+        )
 
     def list_agents(self) -> list[dict[str, Any]]:
         return self._request("GET", "/agents")

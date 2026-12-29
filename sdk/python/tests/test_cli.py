@@ -222,6 +222,21 @@ def test_overview_command_json_and_csv(capsys):
     ]
 
 
+def test_issues_command(capsys):
+    seen = {}
+
+    def handler(request):
+        if request.url.path.endswith("/system/issues"):
+            seen.update(dict(request.url.params))
+            return httpx.Response(200, json={"items": [], "total": 0, "offset": 2, "limit": 5})
+        return httpx.Response(200, json={})
+
+    assert cli.main(["issues", "--severity", "error", "--offset", "2", "--limit", "5"], factory(handler)) == 0
+    assert seen == {"severity": "error", "offset": "2", "limit": "5"}
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["offset"] == 2 and payload["limit"] == 5
+
+
 def test_files_open_with_password_stdin(capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("secret\n"))
     calls = []

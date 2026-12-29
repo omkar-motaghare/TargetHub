@@ -19,12 +19,17 @@ targets quarantined by health checks, and active/ready browser file transfers.
 ```bash
 targethub overview         # JSON snapshot for dashboards/automation
 targethub overview --csv   # one-row CSV snapshot
+targethub issues --severity error --limit 20
 ```
 
 API endpoints:
 
 - `GET /api/v1/system/overview`
 - `GET /api/v1/system/overview.csv`
+- `GET /api/v1/system/issues?severity=all|error|warning&offset=0&limit=100`
+
+`overview` accepts `severity` and `issues_limit` filters for the embedded issue list. Use
+`/system/issues` when you need paginated issue feeds for external dashboards or ops bots.
 
 ## Users and roles
 

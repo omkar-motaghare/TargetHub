@@ -169,6 +169,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     overview = sub.add_parser("overview", help="admin system overview with queue/health/transfer counters")
     overview.add_argument("--csv", action="store_true", help="print overview as CSV")
+    overview.add_argument("--severity", choices=["all", "error", "warning"], default="all")
+    overview.add_argument("--issues-limit", type=int, default=50)
+
+    issues = sub.add_parser("issues", help="admin system issues with pagination/filtering")
+    issues.add_argument("--severity", choices=["all", "error", "warning"], default="all")
+    issues.add_argument("--offset", type=int, default=0)
+    issues.add_argument("--limit", type=int, default=100)
 
     token = sub.add_parser("token", help="manage personal API tokens")
     token_sub = token.add_subparsers(dest="token_command", required=True)
@@ -597,9 +604,11 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
             emit(client.usage_report(args.days))
     elif command == "overview":
         if args.csv:
-            sys.stdout.write(client.system_overview_csv())
+            sys.stdout.write(client.system_overview_csv(severity=args.severity))
         else:
-            emit(client.system_overview())
+            emit(client.system_overview(severity=args.severity, issues_limit=args.issues_limit))
+    elif command == "issues":
+        emit(client.system_issues(severity=args.severity, offset=args.offset, limit=args.limit))
     elif command == "artifact":
         if args.artifact_command == "upload":
             emit(client.upload_artifact(args.path, args.description))

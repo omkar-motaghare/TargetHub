@@ -298,3 +298,32 @@ def test_overview_flags_ending_soon_pressure_and_supports_csv_export(tmp_path, m
         assert exported.headers["content-type"].startswith("text/csv")
         assert "attachment" in exported.headers["content-disposition"]
         assert "reservations_ending_soon" in exported.text
+
+
+def test_overview_issue_filters_and_issues_endpoint(tmp_path, monkeypatch):
+    monkeypatch.delenv("TH_MISSING_KEY", raising=False)
+    with api_client(tmp_path, monkeypatch) as (client, _db):
+        admin = bootstrap(client)
+        agent_id, credential = enroll_agent(client, admin, "pi-issues")
+        resources = heartbeat(client, agent_id, credential, [
+            {"resource_key": "/dev/ttyUSB0", "resource_type": "serial", "display_name": "uart", "metadata": {}}
+        ])
+        created = client.post("/api/v1/targets", headers=auth(admin), json={
+            "name": "ISSUES-1", "capabilities": [
+                {"name": "Console", "capability_type": "serial", "agent_id": agent_id,
+                 "resource_id": resources["/dev/ttyUSB0"]},
+                {"name": "Power", "capability_type": "power", "provider_config": dd_config("http://x", "TH_MISSING_KEY")},
+            ]})
+        assert created.status_code == 201
+        disabled = client.post(f"/api/v1/agents/{agent_id}/disable", headers=auth(admin))
+        assert disabled.status_code == 200
+
+        errors_only = client.get("/api/v1/system/overview", params={"severity": "error", "issues_limit": 10}, headers=auth(admin)).json()
+        assert errors_only["issue_counts"]["total"] >= 2
+        assert all(item["severity"] == "error" for item in errors_only["issues"])
+
+        one_issue = client.get("/api/v1/system/issues", params={"severity": "all", "offset": 0, "limit": 1}, headers=auth(admin)).json()
+        assert one_issue["limit"] == 1 and one_issue["offset"] == 0
+        assert one_issue["total"] >= 2
+        assert len(one_issue["items"]) == 1
+        assert one_issue["counts"]["total"] >= one_issue["total"]
