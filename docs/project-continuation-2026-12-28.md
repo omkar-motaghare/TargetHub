@@ -246,6 +246,30 @@ The outstanding implementation blockers from the 2026-12-28 handoff were exercis
 - Ruff check passed for backend/tests/tools/sdk and strict MkDocs build passed.
 - Runtime-only `npm audit --omit=dev` returned `0 vulnerabilities` for frontend and VS Code extension.
 
+## Validation update — 2026-12-29 (release-prep follow-up)
+
+Final release-prep verification was re-run from `develop` after lint normalization updates.
+
+- Commit baseline revalidated from `88169ef` and follow-up commit recorded in this handoff.
+- Backend full suite: `435 passed, 10 skipped, 1 deselected`.
+- Backend focused safety set (migration lifecycle + windows installer + sftp runtime + enrollment):
+  `38 passed, 6 skipped`.
+- Frontend tests/build in `node:22-alpine`: `89 passed`, production build successful.
+- VS Code extension tests/compile/package in `node:22-alpine`: `24 passed`, compile successful,
+  VSIX produced.
+- SDK Python tests: `36 passed`.
+- Ruff backend check: passed after import-order normalization across Alembic files.
+- Strict MkDocs build: passed.
+- `git diff --check`: passed.
+
+Remaining manual hardware/infrastructure gates before production remain unchanged:
+
+- Public/internal trusted HTTPS endpoint and Agent trust-chain verification in live environment.
+- Real FTP/SFTP server qualification (including passive range/network policy in target topology).
+- Real J-Link + Cortex-Debug end-to-end board qualification.
+- Physical DD destructive power checks and real firmware deploy outcomes.
+- Live canary rollout/rollback evidence and final operations sign-off.
+
 Notes:
 
 - Host Node remains `v18.19.1`; frontend/extension validation requiring Vite/Vitest/vsce was executed

@@ -5,12 +5,14 @@ TargetHub Physical Test Plan (Simple)
 - Open: http://<host>:5051/dashboard
 - Check API: http://<host>:5051/docs
 - Confirm GET / returns service status.
+- Confirm /health/live and /health/ready both return healthy service checks.
 
 2) Agent enrollment and heartbeat
 - Create enrollment token in Admin -> Agents.
 - Enroll Linux/Windows agent.
 - Verify agent shows online and resources are visible.
 - Stop agent service and confirm offline, then restart and confirm online.
+- In Admin -> Agents, verify build identity (agent_build_id + full agent_sha256), not only the 0.3.0 label.
 
 3) Target and capability setup
 - Create one test target with capabilities:
@@ -59,10 +61,12 @@ TargetHub Physical Test Plan (Simple)
 - Upload known file.
 - Download same file.
 - Verify checksum locally.
+- Use a trusted HTTPS TARGETHUB_PUBLIC_URL and certificate path trusted by each Agent host for callbacks.
 
 12) FTP files in Web UI
 - Repeat SFTP checks using FTP endpoint.
 - Validate passive mode/network/firewall path in real environment.
+- Keep Agent callback URLs HTTPS-only; do not allow default HTTP callback bypass.
 
 13) Deploy flow
 - Upload artifact in UI.
@@ -85,6 +89,7 @@ TargetHub Physical Test Plan (Simple)
 - Use VS Code extension with reservation.
 - Start debug tunnel/launch flow.
 - Confirm debug starts and teardown happens on stop.
+- Real J-Link/Cortex-Debug qualification remains a manual hardware gate.
 
 17) Restart and recovery
 - While sessions/transfers are active, restart backend and agent.
@@ -94,3 +99,4 @@ Done criteria
 - All critical flows pass on real hardware/protocol endpoints.
 - No orphaned sessions/transfers.
 - Errors are clear and actionable in UI/API.
+- Real FTP/SFTP servers and real J-Link/Cortex-Debug hardware flow are manually qualified and recorded.
