@@ -8,6 +8,7 @@ import {
   listTargets,
   login,
   registerWithInvitation,
+  reserveFileUpload,
   setTokens,
   setUnauthorizedHandler,
 } from './api'
@@ -55,6 +56,25 @@ describe('invitations', () => {
       token: 'thi_raw',
       username: 'alice',
       password: 'strongpass123',
+    })
+
+  })
+})
+
+describe('file transfers', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('reserves metadata over JSON without exposing a target endpoint', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({
+      transfer_id: 't1', direction: 'upload', path: '/fw.bin', name: 'fw.bin',
+      size_bytes: 4, sha256: 'a'.repeat(64), status: 'reserved', created_at: '', completed_at: null,
+    }, 202))
+    await reserveFileUpload('s1', '/fw.bin', 4, 'a'.repeat(64))
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      '/api/v1/sessions/s1/files/upload',
+    )
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      path: '/fw.bin', size_bytes: 4, sha256: 'a'.repeat(64),
     })
   })
 })

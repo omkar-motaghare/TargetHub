@@ -201,3 +201,17 @@ it('does not replace a valid stored credential when an entered API token is reje
   expect(store).not.toHaveBeenCalled()
   expect(values.get('targethub.token')).toBe('thp_existing-valid')
 })
+
+it('registers new file-transfer and debugger commands', () => {
+  const context = {
+    secrets: {
+      get: vi.fn(async () => undefined),
+      store: vi.fn(),
+      delete: vi.fn(),
+    },
+    subscriptions: [],
+  }
+  activate(context as never)
+  expect(state.commands.has('targethub.files')).toBe(true)
+  expect(state.commands.has('targethub.debugger')).toBe(true)
+})

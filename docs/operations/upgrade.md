@@ -18,6 +18,11 @@
 5. Check **Admin → Overview**, sign in as a normal user, open a console on one board.
 6. Verify the current migration head and only then upgrade Agents (see below).
 
+The browser file-transfer release adds migration `20261228_02` and a shared `file_transfers` volume.
+Keep the volume while migrating and restarting every API worker. Upgrade/migrate the Hub, install the
+matching Agent, then publish/map FTP or SFTP capabilities. The database and spool volume are both
+required for one-time download claim and restart recovery.
+
 ## Rollback
 
 Schema migrations move forward when the server starts, so roll back by **restoring the backup taken

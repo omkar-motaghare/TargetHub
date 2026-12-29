@@ -73,7 +73,7 @@ class AgentEnrollResponse(BaseModel):
 
 class AgentProfileSummary(BaseModel):
     profile_id: str = Field(min_length=1, max_length=128)
-    resource_type: Literal["tunnel", "deploy"]
+    resource_type: Literal["tunnel", "deploy", "ftp", "sftp"]
 
     model_config = ConfigDict(extra="forbid")
 
@@ -125,8 +125,15 @@ class ManagedTelnetTunnelMetadata(ManagedRawTunnelMetadata):
     protocol: Literal["telnet"]
 
 
+class ManagedGdbTunnelMetadata(ManagedRawTunnelMetadata):
+    protocol: Literal["gdb"]
+
+
 ManagedDirectTunnelMetadata = (
-    ManagedRawTunnelMetadata | ManagedSshTunnelMetadata | ManagedTelnetTunnelMetadata
+    ManagedRawTunnelMetadata
+    | ManagedSshTunnelMetadata
+    | ManagedTelnetTunnelMetadata
+    | ManagedGdbTunnelMetadata
 )
 
 
@@ -178,8 +185,86 @@ class ManagedDeployResource(BaseModel):
         return normalized
 
 
+def validate_transfer_root(value: str) -> str:
+    if "\0" in value or "\\" in value or not value.startswith("/"):
+        raise ValueError("must be an absolute POSIX root")
+    if value != "/" and (value.endswith("/") or "//" in value):
+        raise ValueError("must not contain empty components")
+    if any(part in {".", ".."} for part in value.split("/")[1:] if part):
+        raise ValueError("must not contain traversal components")
+    return value
+
+
+class ManagedFtpMetadata(BaseModel):
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(ge=1, le=65535)
+    passive_port_min: int = Field(ge=1, le=65535)
+    passive_port_max: int = Field(ge=1, le=65535)
+    root: str = Field(min_length=1, max_length=4096)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("host")
+    @classmethod
+    def validate_host(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("root")
+    @classmethod
+    def validate_root(cls, value: str) -> str:
+        return validate_transfer_root(value)
+
+    @model_validator(mode="after")
+    def validate_passive_range(self) -> "ManagedFtpMetadata":
+        if self.passive_port_min > self.passive_port_max:
+            raise ValueError("passive_port_min must not exceed passive_port_max")
+        return self
+
+
+class ManagedSftpMetadata(BaseModel):
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(ge=1, le=65535)
+    root: str = Field(min_length=1, max_length=4096)
+    host_key_sha256: str = Field(min_length=8, max_length=128)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("host")
+    @classmethod
+    def validate_host(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("root")
+    @classmethod
+    def validate_root(cls, value: str) -> str:
+        return validate_transfer_root(value)
+
+    @field_validator("host_key_sha256")
+    @classmethod
+    def validate_host_key(cls, value: str) -> str:
+        return ManagedSshTunnelMetadata.validate_host_key(value)
+
+
+class ManagedFtpResource(BaseModel):
+    resource_key: str = Field(min_length=1, max_length=255)
+    resource_type: Literal["ftp"]
+    display_name: str = Field(min_length=1, max_length=255)
+    metadata: ManagedFtpMetadata | ManagedProfileMetadata
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ManagedSftpResource(BaseModel):
+    resource_key: str = Field(min_length=1, max_length=255)
+    resource_type: Literal["sftp"]
+    display_name: str = Field(min_length=1, max_length=255)
+    metadata: ManagedSftpMetadata | ManagedProfileMetadata
+
+    model_config = ConfigDict(extra="forbid")
+
+
 ManagedAgentResource = Annotated[
-    ManagedTunnelResource | ManagedDeployResource,
+    ManagedTunnelResource | ManagedDeployResource | ManagedFtpResource | ManagedSftpResource,
     Field(discriminator="resource_type"),
 ]
 

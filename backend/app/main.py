@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.api.dependencies import bearer, get_auth_service, is_admin_user
+from app.api.dependencies import bearer, get_auth_service, get_db, is_admin_user
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.exceptions import TargetHubException
@@ -25,6 +25,16 @@ from app.services.scheduler import scheduler_loop
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logger.info(f"Starting {settings.app_name} {settings.app_version} ({settings.environment})")
+    from app.services.file_transfer_service import FileTransferService
+
+    session_factory = getattr(_app.state, "session_factory", None)
+    if session_factory is None and get_db not in _app.dependency_overrides:
+        session_factory = SessionLocal
+    if session_factory is not None:
+        with session_factory() as db:
+            reconciliation = FileTransferService(db).reconcile()
+            if any(reconciliation.values()):
+                logger.info(f"file transfer startup recovery: {reconciliation}")
     stop = asyncio.Event()
     task = asyncio.create_task(scheduler_loop(_app, stop)) if settings.scheduler_enabled else None
     yield

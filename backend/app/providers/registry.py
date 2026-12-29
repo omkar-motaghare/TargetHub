@@ -24,8 +24,10 @@ CAPABILITY_PROVIDERS: dict[str, str] = {
     "reset": "power",
     "ssh": "terminal",
     "telnet": "terminal",
-    "ftp": "network",
+    "ftp": "ftp",
+    "sftp": "sftp",
     "network": "network",
+    "gdb": "tunnel",
     "jlink": "debugger",
     "deploy": "deploy",
     "tunnel": "tunnel",
@@ -33,7 +35,7 @@ CAPABILITY_PROVIDERS: dict[str, str] = {
 
 
 # Families an Agent can execute natively (hardware attached to the Agent host).
-AGENT_FAMILIES = {"serial", "deploy", "tunnel", "terminal"}
+AGENT_FAMILIES = {"serial", "deploy", "tunnel", "terminal", "ftp", "sftp"}
 POWER_DRIVERS = ("dd", "simulated")
 
 
@@ -160,6 +162,8 @@ def validate_provider_config(
     cfg = provider_config or {}
     if agent_backed and family in AGENT_FAMILIES:
         return  # executed by the Agent with its local configuration
+    if family in {"ftp", "sftp"}:
+        raise ValueError(f"{capability_type} is Agent-backed only")
     plugin = None if family == "power" else plugins.find(capability_type, cfg.get("driver"))
     if plugin is not None:
         plugin.plugin.validate(provider_key or capability_type, cfg)

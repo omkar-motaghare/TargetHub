@@ -125,6 +125,13 @@ describe('SessionWorkspace', () => {
     expect(api.listSessionOperations).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Download console log' })).toBeInTheDocument()
   })
+  it.each(['ftp', 'sftp'] as const)('mounts the file manager for %s sessions', async (protocol) => {
+    vi.mocked(api.getSession).mockResolvedValue(makeSession(protocol))
+    vi.mocked(api.listSessionOperations).mockResolvedValue({ session_id: 's1', capability_type: protocol, operations: [] })
+    renderWorkspace()
+    expect(await screen.findByText(`${protocol.toUpperCase()} file browser`)).toBeInTheDocument()
+    expect(screen.queryByText('Operations')).toBeNull()
+  })
   it('uploads a firmware file to TargetHub and deploys it by artifact id', async () => {
     vi.mocked(api.getSession).mockResolvedValue(makeSession('deploy'))
     vi.mocked(api.listSessionOperations).mockResolvedValue({ session_id: 's1', capability_type: 'deploy', operations: ['deploy'] })

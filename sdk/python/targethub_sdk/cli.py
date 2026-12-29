@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import socket
@@ -94,6 +95,35 @@ def build_parser() -> argparse.ArgumentParser:
     tunnel.add_argument("--local-port", type=int, default=0, help="local port to listen on (default: pick a free one)")
     tunnel.add_argument("--stdio", action="store_true", help="relay stdin/stdout instead (for ssh ProxyCommand)")
 
+    files = sub.add_parser("files", help="open/list/upload/download/close FTP or SFTP session files")
+    files_sub = files.add_subparsers(dest="files_command", required=True)
+    files_open = files_sub.add_parser("open", help="open browser file session credentials for FTP/SFTP")
+    files_open.add_argument("session_id")
+    files_open.add_argument("--username", required=True)
+    files_auth = files_open.add_mutually_exclusive_group(required=True)
+    files_auth.add_argument("--password-stdin", action="store_true", help="read password from stdin")
+    files_auth.add_argument("--private-key-file", help="read private key from this file")
+    files_open.add_argument("--passphrase-stdin", action="store_true", help="read private-key passphrase from stdin")
+
+    files_list = files_sub.add_parser("list", help="list files in a remote directory")
+    files_list.add_argument("session_id")
+    files_list.add_argument("--path", default="/", help="remote path (default: /)")
+
+    files_upload = files_sub.add_parser("upload", help="upload a local file to the current file session")
+    files_upload.add_argument("session_id")
+    files_upload.add_argument("local_path")
+    files_upload.add_argument("remote_path")
+    files_upload.add_argument("--timeout", type=float, default=900)
+
+    files_download = files_sub.add_parser("download", help="download a remote file to a local destination")
+    files_download.add_argument("session_id")
+    files_download.add_argument("remote_path")
+    files_download.add_argument("local_path")
+    files_download.add_argument("--timeout", type=float, default=900)
+
+    files_close = files_sub.add_parser("close", help="close FTP/SFTP session")
+    files_close.add_argument("session_id")
+
     grep = sub.add_parser("grep", help="search serial transcripts of your sessions for some text")
     grep.add_argument("text")
     grep.add_argument("--days", type=int, default=30)
@@ -136,6 +166,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["targets", "users", "teams", "idle", "waitlist"],
         help="print this table as CSV instead of the JSON summary",
     )
+
+    overview = sub.add_parser("overview", help="admin system overview with queue/health/transfer counters")
+    overview.add_argument("--csv", action="store_true", help="print overview as CSV")
+    overview.add_argument("--severity", choices=["all", "error", "warning"], default="all")
+    overview.add_argument("--issues-limit", type=int, default=50)
+
+    issues = sub.add_parser("issues", help="admin system issues with pagination/filtering")
+    issues.add_argument("--severity", choices=["all", "error", "warning"], default="all")
+    issues.add_argument("--offset", type=int, default=0)
+    issues.add_argument("--limit", type=int, default=100)
 
     token = sub.add_parser("token", help="manage personal API tokens")
     token_sub = token.add_subparsers(dest="token_command", required=True)
@@ -195,6 +235,21 @@ def save_token(token: str, token_id: str | None = None) -> None:
 
 def emit(value: Any) -> None:
     sys.stdout.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _poll_transfer(client: TargetHubClient, session_id: str, transfer_id: str, timeout: float) -> dict[str, Any]:
+    transfer = client.wait_file_transfer(session_id, transfer_id, timeout=timeout)
+    if transfer["status"] in {"failed", "cancelled", "expired"}:
+        raise TargetHubError(409, f"file transfer ended with status {transfer['status']}")
+    return transfer
 
 
 def run_serial(client: TargetHubClient, session_id: str, send: str, wait: float, expect: str | None = None) -> str:
@@ -312,8 +367,8 @@ def relay(ws: Any, read_local: Callable[[], bytes], write_local: Callable[[bytes
                 if not data:
                     break
                 ws.send(data)
-        except Exception:  # noqa: BLE001 - local endpoint or socket closed
-            pass
+        except Exception as error:  # noqa: BLE001 - local endpoint or socket closed
+            log(f"[targethub] local endpoint closed: {error}")
         stop.set()
 
     threads = [threading.Thread(target=from_board, daemon=True), threading.Thread(target=from_local, daemon=True)]
@@ -322,8 +377,8 @@ def relay(ws: Any, read_local: Callable[[], bytes], write_local: Callable[[bytes
     stop.wait()
     try:
         ws.close()
-    except Exception:  # noqa: BLE001 - best effort
-        pass
+    except Exception as error:  # noqa: BLE001 - best effort
+        log(f"[targethub] socket close failed: {error}")
     threads[0].join(timeout=3)  # the local reader unblocks when its endpoint is closed by the caller
 
 
@@ -368,7 +423,7 @@ def run_tunnel(client: TargetHubClient, session_id: str, local_port: int, stdio:
                 conn.close()
                 return 1
             with conn:
-                relay(ws, lambda: conn.recv(65536), conn.sendall, log)
+                relay(ws, lambda conn=conn: conn.recv(65536), conn.sendall, log)
             log("[targethub] connection ended; waiting for the next one")
     except KeyboardInterrupt:
         return 0
@@ -472,6 +527,57 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
         emit(client.list_teams() if args.all else client.my_teams())
     elif command == "tunnel":
         return run_tunnel(client, args.session_id, args.local_port, args.stdio)
+    elif command == "files":
+        if args.files_command == "open":
+            password = None
+            private_key = None
+            passphrase = None
+            if args.password_stdin:
+                password = sys.stdin.readline().rstrip("\n")
+            else:
+                private_key = Path(args.private_key_file).read_text(encoding="utf-8")
+                if args.passphrase_stdin:
+                    passphrase = sys.stdin.readline().rstrip("\n")
+            emit(
+                client.open_file_session(
+                    args.session_id,
+                    username=args.username,
+                    password=password,
+                    private_key=private_key,
+                    passphrase=passphrase,
+                )
+            )
+        elif args.files_command == "list":
+            emit(client.list_session_files(args.session_id, args.path))
+        elif args.files_command == "upload":
+            source = Path(args.local_path)
+            if not source.exists() or not source.is_file():
+                raise OSError(f"local file not found: {source}")
+            size = source.stat().st_size
+            checksum = _sha256_file(source)
+            reserved = client.reserve_file_upload(args.session_id, args.remote_path, size, checksum)
+            client.upload_file_content(args.session_id, reserved["transfer_id"], str(source))
+            emit(_poll_transfer(client, args.session_id, reserved["transfer_id"], args.timeout))
+        elif args.files_command == "download":
+            reserved = client.reserve_file_download(args.session_id, args.remote_path)
+            transfer = _poll_transfer(client, args.session_id, reserved["transfer_id"], args.timeout)
+            if transfer["status"] != "ready":
+                raise TargetHubError(409, f"download ended with status {transfer['status']}")
+            data = client.get_file_transfer_content(args.session_id, transfer["transfer_id"])
+            destination = Path(args.local_path)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            emit(
+                {
+                    "transfer_id": transfer["transfer_id"],
+                    "status": "completed",
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "size_bytes": len(data),
+                    "local_path": str(destination),
+                }
+            )
+        else:
+            emit(client.close_file_session(args.session_id))
     elif command == "log":
         sys.stdout.write(client.serial_log(args.session_id, args.include_input))
     elif command == "deploy":
@@ -496,6 +602,13 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
             sys.stdout.write(client.usage_report_csv(args.csv, args.days))
         else:
             emit(client.usage_report(args.days))
+    elif command == "overview":
+        if args.csv:
+            sys.stdout.write(client.system_overview_csv(severity=args.severity))
+        else:
+            emit(client.system_overview(severity=args.severity, issues_limit=args.issues_limit))
+    elif command == "issues":
+        emit(client.system_issues(severity=args.severity, offset=args.offset, limit=args.limit))
     elif command == "artifact":
         if args.artifact_command == "upload":
             emit(client.upload_artifact(args.path, args.description))

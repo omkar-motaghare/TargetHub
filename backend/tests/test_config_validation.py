@@ -26,3 +26,20 @@ def test_strong_secret_accepted_in_production():
 
 def test_weak_secret_allowed_in_development():
     assert make(secret_key="x", environment="development").secret_key == "x"
+
+
+def test_multi_worker_file_spool_must_be_explicitly_shared():
+    with pytest.raises(ValidationError, match="shared persistent"):
+        make(
+            secret_key="a" * 40,
+            environment="production",
+            api_workers=2,
+            file_transfer_shared=False,
+        )
+    accepted = make(
+        secret_key="a" * 40,
+        environment="production",
+        api_workers=2,
+        file_transfer_shared=True,
+    )
+    assert accepted.file_transfer_shared

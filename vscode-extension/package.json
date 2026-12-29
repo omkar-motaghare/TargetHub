@@ -69,6 +69,14 @@
         "title": "TargetHub: Deploy Firmware"
       },
       {
+        "command": "targethub.files",
+        "title": "TargetHub: Transfer Files (FTP/SFTP)"
+      },
+      {
+        "command": "targethub.debugger",
+        "title": "TargetHub: Start Cortex-Debug Session"
+      },
+      {
         "command": "targethub.artifacts",
         "title": "TargetHub: Manage Artifacts"
       },

@@ -7,6 +7,7 @@ from app.repositories.reservation_repository import ReservationRepository
 from app.repositories.session_repository import SessionRepository
 from app.repositories.target_repository import TargetRepository
 from app.services.capability_binding import validate_capability_runtime_binding
+from app.services.lab_settings import ReservationPolicy
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -29,10 +30,12 @@ class SessionService:
         repository: SessionRepository,
         reservation_repository: ReservationRepository,
         target_repository: TargetRepository,
+        policy: ReservationPolicy | None = None,
     ):
         self.repository = repository
         self.reservation_repository = reservation_repository
         self.target_repository = target_repository
+        self.policy = policy or ReservationPolicy()
 
     def list_sessions(self, user_id: str | None = None, target_id: str | None = None):
         self.repository.expire_due(datetime.now(UTC))
@@ -96,6 +99,14 @@ class SessionService:
             raise ConflictResource("Reservation is not active")
         if reservation_starts_at > now:
             raise ConflictResource("Reservation has not started yet")
+        max_active_sessions = self.policy.max_active_sessions_per_reservation
+        if max_active_sessions > 0:
+            active_sessions = self.repository.active_count_for_reservation(reservation.id)
+            if active_sessions >= max_active_sessions:
+                raise ConflictResource(
+                    f"Reservation already has {active_sessions} active session(s); "
+                    f"the policy limit is {max_active_sessions}"
+                )
 
         target = self.target_repository.get(reservation.target_id)
         if target is None:

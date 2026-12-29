@@ -19,15 +19,25 @@ def _resource_type_is_compatible(capability_type: str, resource_type: str) -> bo
     family = registry.CAPABILITY_PROVIDERS.get(normalized_capability)
     if family is None:
         return False
+    if capability_type == "gdb":
+        return normalized_resource == "tunnel"
+    if capability_type in {"ftp", "sftp"}:
+        return normalized_resource == capability_type
     if family == "terminal":
         return normalized_resource == "tunnel"
     return normalized_resource in {normalized_capability, family}
 
 
 def _validate_terminal_protocol(capability_type: str, resource) -> None:
-    if capability_type not in {"ssh", "telnet"}:
+    if capability_type not in {"ssh", "telnet", "gdb"}:
         return
     protocol = (getattr(resource, "resource_metadata", None) or {}).get("protocol")
+    if capability_type == "gdb":
+        if protocol is not None and protocol != "gdb":
+            raise ConflictResource(
+                f"Selected tunnel protocol '{protocol}' does not match capability 'gdb'"
+            )
+        return
     if protocol is not None and protocol != capability_type:
         raise ConflictResource(
             f"Selected tunnel protocol '{protocol}' does not match capability '{capability_type}'"

@@ -10,7 +10,8 @@ import os
 import ssl
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from pathlib import Path
+from typing import Any, Self
 
 import httpx
 
@@ -61,7 +62,7 @@ class TargetHubClient:
             transport=transport,
         )
 
-    def __enter__(self) -> TargetHubClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc_info: object) -> None:
@@ -72,9 +73,12 @@ class TargetHubClient:
 
     def _request(self, method: str, path: str, *, raw: bool = False, **kwargs: Any) -> Any:
         for attempt in (1, 2):
-            headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+            request_kwargs = dict(kwargs)
+            headers = dict(request_kwargs.pop("headers", {}) or {})
+            if self.token:
+                headers["Authorization"] = f"Bearer {self.token}"
             try:
-                response = self._http.request(method, path, headers=headers, **kwargs)
+                response = self._http.request(method, path, headers=headers, **request_kwargs)
             except httpx.HTTPError as error:
                 raise TargetHubError(0, f"cannot reach TargetHub: {error}") from error
             if response.status_code == 401 and attempt == 1 and self.refresh_token and not path.startswith("/auth/"):
@@ -85,6 +89,24 @@ class TargetHubClient:
             if raw:
                 return response.text
             return response.json() if response.content else None
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _request_bytes(self, method: str, path: str, **kwargs: Any) -> bytes:
+        for attempt in (1, 2):
+            request_kwargs = dict(kwargs)
+            headers = dict(request_kwargs.pop("headers", {}) or {})
+            if self.token:
+                headers["Authorization"] = f"Bearer {self.token}"
+            try:
+                response = self._http.request(method, path, headers=headers, **request_kwargs)
+            except httpx.HTTPError as error:
+                raise TargetHubError(0, f"cannot reach TargetHub: {error}") from error
+            if response.status_code == 401 and attempt == 1 and self.refresh_token and not path.startswith("/auth/"):
+                self._refresh()
+                continue
+            if response.status_code >= 400:
+                raise TargetHubError(response.status_code, _detail(response))
+            return response.content
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _refresh(self) -> None:
@@ -321,7 +343,7 @@ class TargetHubClient:
         if not self.serial_ws_url("").startswith("wss:") or self.verify is True:
             return {}
         if self.verify is False:
-            return {"ssl": ssl._create_unverified_context()}  # noqa: SLF001 - stdlib-supported purpose
+            return {"ssl": ssl._create_unverified_context()}
         return {"ssl": ssl.create_default_context(cafile=str(self.verify))}
 
     def power(self, session_id: str, operation: str) -> dict[str, Any]:
@@ -347,6 +369,90 @@ class TargetHubClient:
         if not wait or not queued.get("operation_id"):
             return queued
         return self.wait_operation(session_id, queued["operation_id"], timeout=timeout)
+
+    # ------------------------------------------------------------------ file transfer
+
+    def open_file_session(
+        self,
+        session_id: str,
+        *,
+        username: str,
+        password: str | None = None,
+        private_key: str | None = None,
+        passphrase: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"username": username}
+        if password is not None:
+            payload["password"] = password
+        if private_key is not None:
+            payload["private_key"] = private_key
+        if passphrase:
+            payload["passphrase"] = passphrase
+        return self._request("POST", f"/sessions/{session_id}/files/open", json=payload)
+
+    def list_session_files(self, session_id: str, path: str = "/") -> dict[str, Any]:
+        return self._request("GET", f"/sessions/{session_id}/files", params={"path": path})
+
+    def reserve_file_upload(
+        self,
+        session_id: str,
+        remote_path: str,
+        size_bytes: int,
+        sha256: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/sessions/{session_id}/files/upload",
+            json={"path": remote_path, "size_bytes": size_bytes, "sha256": sha256},
+        )
+
+    def upload_file_content(self, session_id: str, transfer_id: str, local_path: str) -> dict[str, Any]:
+        file_path = Path(local_path)
+        size = file_path.stat().st_size
+        with file_path.open("rb") as handle:
+            return self._request(
+                "PUT",
+                f"/sessions/{session_id}/files/transfers/{transfer_id}/upload-content",
+                content=handle,
+                headers={"Content-Length": str(size), "Content-Type": "application/octet-stream"},
+            )
+
+    def reserve_file_download(self, session_id: str, remote_path: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/sessions/{session_id}/files/download",
+            json={"path": remote_path},
+        )
+
+    def get_file_transfer(self, session_id: str, transfer_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/sessions/{session_id}/files/transfers/{transfer_id}")
+
+    def wait_file_transfer(
+        self,
+        session_id: str,
+        transfer_id: str,
+        timeout: float = 900,
+        poll: float = 1,
+    ) -> dict[str, Any]:
+        terminal = {"completed", "failed", "cancelled", "expired", "ready"}
+        deadline = time.monotonic() + timeout
+        while True:
+            transfer = self.get_file_transfer(session_id, transfer_id)
+            status = str(transfer.get("status", ""))
+            if status in terminal:
+                return transfer
+            if time.monotonic() >= deadline:
+                raise TargetHubError(408, "Timed out waiting for file transfer")
+            time.sleep(poll)
+
+    def get_file_transfer_content(self, session_id: str, transfer_id: str) -> bytes:
+        return self._request_bytes(
+            "GET",
+            f"/sessions/{session_id}/files/transfers/{transfer_id}/content",
+        )
+
+    def close_file_session(self, session_id: str) -> dict[str, Any]:
+        return self._request("POST", f"/sessions/{session_id}/files/close")
 
     # ------------------------------------------------------------------ artifacts
 
@@ -433,6 +539,34 @@ class TargetHubClient:
         return self._request("POST", f"/targets/{target_id}/health-check/run")
 
     # ------------------------------------------------------------------ admin
+
+    def system_overview(
+        self,
+        *,
+        severity: str = "all",
+        issues_limit: int = 50,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/system/overview",
+            params={"severity": severity, "issues_limit": issues_limit},
+        )
+
+    def system_overview_csv(self, *, severity: str = "all") -> str:
+        return self._request("GET", "/system/overview.csv", params={"severity": severity}, raw=True)
+
+    def system_issues(
+        self,
+        *,
+        severity: str = "all",
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/system/issues",
+            params={"severity": severity, "offset": offset, "limit": limit},
+        )
 
     def list_agents(self) -> list[dict[str, Any]]:
         return self._request("GET", "/agents")

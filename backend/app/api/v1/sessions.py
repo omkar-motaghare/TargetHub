@@ -24,6 +24,7 @@ from app.schemas.terminal import OperationStatusResponse
 from app.services.agent_operation_service import AgentOperationService
 from app.services.artifact_service import ArtifactService
 from app.services.audit_service import AuditService
+from app.services.lab_settings import LabSettings
 from app.services.provider_gateway import ProviderGateway
 from app.services.session_service import SessionService
 
@@ -42,6 +43,7 @@ def get_service(db: Annotated[Session, Depends(get_db)]) -> SessionService:
         SessionRepository(db),
         ReservationRepository(db),
         TargetRepository(db),
+        policy=LabSettings(db).policy(),
     )
 
 

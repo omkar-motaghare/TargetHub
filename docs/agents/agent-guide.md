@@ -53,7 +53,9 @@ Example:
     {"resource_key":"deploy:stm32","resource_type":"deploy","display_name":"STM32 ST-Link","metadata":{"command":["st-flash","--reset","write","{artifact}","0x08000000"],"timeout":300}},
     {"resource_key":"tunnel:bbb-ssh","resource_type":"tunnel","display_name":"BBB SSH","metadata":{"host":"192.168.50.21","port":22,"protocol":"ssh","host_key_sha256":"SHA256:<43-base64url-characters>"}},
     {"resource_key":"tunnel:bbb-telnet","resource_type":"tunnel","display_name":"BBB Telnet","metadata":{"host":"192.168.50.22","port":23,"protocol":"telnet"}},
-    {"resource_key":"tunnel:stm32-gdb","resource_type":"tunnel","display_name":"STM32 OpenOCD","metadata":{"host":"127.0.0.1","port":3333,"command":["openocd","-f","interface/stlink.cfg","-f","target/stm32f4x.cfg"]}}
+    {"resource_key":"tunnel:stm32-gdb","resource_type":"tunnel","display_name":"STM32 OpenOCD","metadata":{"host":"127.0.0.1","port":3333,"command":["openocd","-f","interface/stlink.cfg","-f","target/stm32f4x.cfg"]}},
+    {"resource_key":"ftp:board","resource_type":"ftp","display_name":"Board FTP","metadata":{"host":"192.168.50.30","port":21,"passive_port_min":50000,"passive_port_max":50031,"root":"/firmware"}},
+    {"resource_key":"sftp:board","resource_type":"sftp","display_name":"Board SFTP","metadata":{"host":"192.168.50.31","port":22,"root":"/srv/files","host_key_sha256":"SHA256:<43-base64url-characters>"}}
   ]
 }
 ```
@@ -64,7 +66,15 @@ verification. Tunnel destinations and helper commands come only from the agent c
 
 Browser `ssh` and `telnet` capabilities use a protocol-aware `tunnel` resource and terminate on the
 Agent. The generic `tunnel` capability continues to use raw `targethub tunnel` forwarding for CLI/GDB
-use. The browser terminal path provides no FTP, SFTP, SCP or file transfer.
+use. Browser file sessions use separate `ftp` and `sftp` runtimes. FTP is passive-only and validates every
+control/data peer plus the configured inclusive passive-port range. Plain FTP remains disabled even
+when a resource exists; a closed lab may opt in only with the protected top-level setting
+`"allow_ftp_plaintext_insecure": true`. That opt-in does not change transfer callbacks, which always
+require the configured HTTPS TargetHub and reject an HTTP downgrade while terminal-only operations can
+retain their separate explicit closed-lab HTTP setting. SFTP pins the host key, resolves one root-relative
+POSIX path, opens through a no-clobber temporary path for uploads, verifies the opened object for
+downloads, and rejects symlink escapes at operation time. Neither resource metadata contains a username,
+password, private key or passphrase.
 
 TCP tunnel streams apply backpressure rather than dropping bytes. One session owns each configured
 resource, and disconnect/release closes both the Agent socket and any helper process promptly.

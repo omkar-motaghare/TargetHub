@@ -1,6 +1,5 @@
 import httpx
 import pytest
-
 from targethub_sdk import TargetHubClient, TargetHubError
 
 
@@ -61,7 +60,7 @@ def test_expired_access_token_is_refreshed_once():
             return httpx.Response(401, json={"detail": "Invalid or expired token"})
         return httpx.Response(200, json=[])
 
-    client, recorder = make_client(
+    client, _recorder = make_client(
         {
             ("GET", "/api/v1/targets"): targets,
             ("POST", "/api/v1/auth/refresh"): {"access_token": "new", "refresh_token": "thr_2"},
@@ -269,3 +268,76 @@ def test_artifact_notification_and_health_helpers():
         ("GET", "/api/v1/targets/t1/health-check/results", {"limit": "5"}),
         ("POST", "/api/v1/targets/t1/health-check/run", {}),
     ]
+
+
+def test_system_overview_helpers():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        if request.url.path.endswith("/issues"):
+            return httpx.Response(200, json={"items": [], "total": 1})
+        if request.url.path.endswith("/overview.csv"):
+            return httpx.Response(200, text="targets_total\n1\n")
+        return httpx.Response(200, json={"targets": {"total": 1}, "issues": []})
+
+    client = TargetHubClient("http://hub", transport=httpx.MockTransport(handler))
+    assert client.system_overview()["targets"]["total"] == 1
+    assert client.system_overview_csv() == "targets_total\n1\n"
+    assert client.system_issues(severity="error", offset=1, limit=2)["total"] == 1
+    assert seen == [
+        ("GET", "/api/v1/system/overview"),
+        ("GET", "/api/v1/system/overview.csv"),
+        ("GET", "/api/v1/system/issues"),
+    ]
+
+
+def test_file_transfer_helpers_cover_open_list_upload_download_close(tmp_path):
+    upload_file = tmp_path / "fw.bin"
+    upload_file.write_bytes(b"abc")
+    statuses = iter(
+        [
+            {"transfer_id": "u1", "status": "receiving"},
+            {"transfer_id": "u1", "status": "completed"},
+            {"transfer_id": "d1", "status": "ready"},
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/files/open"):
+            return httpx.Response(200, json={"connected": True, "protocol": "sftp", "root": "/", "session_id": "s1"})
+        if request.url.path.endswith("/files") and request.method == "GET":
+            return httpx.Response(200, json={"session_id": "s1", "path": "/", "entries": [], "truncated": False})
+        if request.url.path.endswith("/files/upload"):
+            return httpx.Response(202, json={"transfer_id": "u1", "status": "pending"})
+        if request.url.path.endswith("/upload-content"):
+            return httpx.Response(202, json={"transfer_id": "u1", "status": "staged"})
+        if request.url.path.endswith("/files/download"):
+            return httpx.Response(202, json={"transfer_id": "d1", "status": "pending"})
+        if request.url.path.endswith("/content"):
+            return httpx.Response(200, content=b"downloaded")
+        if request.url.path.endswith("/files/close"):
+            return httpx.Response(200, json={"connected": False})
+        if "/files/transfers/" in request.url.path and request.method == "GET":
+            return httpx.Response(200, json=next(statuses))
+        raise AssertionError(request.url.path)
+
+    client = TargetHubClient("http://hub", token="t", transport=httpx.MockTransport(handler))
+    opened = client.open_file_session("s1", username="alice", password="secret")
+    assert opened["connected"] is True
+    assert client.list_session_files("s1", "/")["path"] == "/"
+    reserved_upload = client.reserve_file_upload("s1", "/fw.bin", 3, "a" * 64)
+    client.upload_file_content("s1", reserved_upload["transfer_id"], str(upload_file))
+    assert client.wait_file_transfer("s1", "u1", timeout=2, poll=0)["status"] == "completed"
+    reserved_download = client.reserve_file_download("s1", "/fw.bin")
+    assert reserved_download["transfer_id"] == "d1"
+    assert client.wait_file_transfer("s1", "d1", timeout=2, poll=0)["status"] == "ready"
+    assert client.get_file_transfer_content("s1", "d1") == b"downloaded"
+    assert client.close_file_session("s1") == {"connected": False}
+
+
+def test_wait_file_transfer_times_out():
+    client, _ = make_client({("GET", "/api/v1/sessions/s1/files/transfers/u1"): {"status": "receiving"}})
+    with pytest.raises(TargetHubError) as caught:
+        client.wait_file_transfer("s1", "u1", timeout=0, poll=0)
+    assert caught.value.status_code == 408

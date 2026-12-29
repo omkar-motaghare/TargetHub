@@ -125,6 +125,8 @@ def test_waitlist_summary_and_csv_exports(tmp_path, monkeypatch):
         waitlist = client.get("/api/v1/reports/usage", params=params, headers=auth(admin)).json()["waitlist"]
         assert waitlist["entries"] == 3 and waitlist["fulfilled"] == 2 and waitlist["expired"] == 1
         assert waitlist["average_wait_minutes"] == 60.0 and waitlist["longest_wait_minutes"] == 90.0
+        assert waitlist["median_wait_minutes"] == 60.0 and waitlist["p95_wait_minutes"] == 87.0
+        assert waitlist["status_counts"] == {"fulfilled": 2, "waiting": 0, "cancelled": 0, "expired": 1}
 
         response = client.get("/api/v1/reports/usage.csv", params={**params, "kind": "waitlist"}, headers=auth(admin))
         assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")

@@ -23,6 +23,8 @@ For installation and configuration see the [agent guide](agent-guide.md).
 | `POST /api/v1/agents/{id}/config/signing-key` | Agent credential: legacy migration key issuance |
 | `POST /api/v1/agents/{id}/config/pull` | Agent credential: pull a newer signed envelope, or `config: null` |
 | `POST /api/v1/agents/{id}/config/apply` | Agent credential: idempotently report `applied`, `failed` or `rolled_back` |
+| `GET /api/v1/agent-file-transfers/{transfer}/source` | Agent: consume a bounded, verified upload source |
+| `POST` + `PUT /api/v1/agent-file-transfers/{transfer}/sink` | Agent: reserve remote size, then stream a bounded download |
 
 An agent is **online** while heartbeats arrive (offline after 45 s without one, configurable with
 `TARGETHUB_AGENT_OFFLINE_AFTER_SECONDS`).
@@ -43,7 +45,7 @@ Publish payloads contain `expected_version` and:
 }
 ```
 
-Direct `tcp`, pinned `ssh`, `telnet` tunnels and `deploy`/`tunnel` profile IDs are accepted. Unknown fields, serial/power
+Direct `tcp`, pinned `ssh`, `telnet`/GDB tunnels, strict FTP/SFTP destinations and matching profile IDs are accepted. Unknown fields, serial/power
 types, commands, executables, shell text, URLs, environment values and centrally supplied credentials
 are rejected. A stale `expected_version` returns 409; publishing the same body still creates a new
 explicit version.
@@ -71,6 +73,8 @@ request immediately.
 | --- | --- | --- |
 | serial | `open`, `read` (`size`, `wait_ms` ≤ 5000), `write` (`text`), `close` | Reader thread buffers up to 1 MiB per port; a new session takes over a port from an ended one |
 | deploy | `deploy` (`url`, `sha256`), `status` | Download, verify, run local command; may run detached (`wait=false` → HTTP 202) |
+| ftp | `open`, `list`, `upload`, `download`, `close` | Passive-only control/data flow on a fixed allowlisted port range |
+| sftp | `open`, `list`, `upload`, `download`, `close` | Pinned host key, root confinement and symlink rejection |
 
 Validation happens twice: the server checks session ownership, expiry, capability binding and operation
 allowlist; the agent checks the resource is in its local configuration or discovery and that the serial
@@ -111,7 +115,8 @@ The Hub persists a monotonic terminal generation on the session. Every terminal 
 resume and close carries that generation; the Agent validates it under the same per-resource lifecycle
 lock used for execution. Stale operations cannot terminate or mutate a newer resumed channel.
 
-Terminal transcript, FTP, SFTP, SCP, upload and download endpoints do not exist.
+Terminal bytes are never included in FTP/SFTP operation results. Upload/download bytes stay in the shared
+Hub spool or direct streaming callbacks and are never placed in `agent_operations.result_data`.
 
 ## Simulated resources
 

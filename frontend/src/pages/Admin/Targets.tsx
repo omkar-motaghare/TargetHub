@@ -68,11 +68,20 @@ const CAPABILITY_TYPES: { value: CapabilityType; label: string }[] = [
   { value: 'ssh', label: 'Browser SSH terminal' },
   { value: 'telnet', label: 'Browser Telnet terminal' },
   { value: 'tunnel', label: 'SSH / Telnet / HTTP / GDB raw tunnel' },
+  { value: 'ftp', label: 'FTP files' },
+  { value: 'sftp', label: 'SFTP files' },
+  { value: 'gdb', label: 'Cortex-Debug GDB' },
 ]
 
 export function capabilityGuidance(type: CapabilityType): string | null {
   if (type === 'tunnel') {
     return 'Agent raw TCP forwarding for one fixed SSH, Telnet, HTTP or GDB service. Browser SSH/Telnet use separate capabilities.'
+  }
+  if (type === 'ftp' || type === 'sftp') {
+    return `Agent-local ${type.toUpperCase()} file browser. Credentials exist only for one connection request.`
+  }
+  if (type === 'gdb') {
+    return 'Agent-local, reservation-bound raw GDB service. The browser does not expose its network endpoint.'
   }
   if (type === 'ssh' || type === 'telnet') {
     return `Agent-local browser ${type.toUpperCase()} terminal. Map it to a tunnel resource with matching protocol and a fixed destination.`
@@ -93,7 +102,9 @@ const BACKENDS: Record<CapabilityType, Backend[]> = {
   network: ['custom', 'simulated'],
   ssh: ['agent', 'custom', 'simulated'],
   telnet: ['agent', 'custom', 'simulated'],
-  ftp: ['custom', 'simulated'],
+  ftp: ['agent'],
+  sftp: ['agent'],
+  gdb: ['agent'],
 }
 
 const BACKEND_LABELS: Record<Backend, string> = {
@@ -109,6 +120,9 @@ const RESOURCE_TYPES: Record<string, string[]> = {
   tunnel: ['tunnel'],
   ssh: ['tunnel'],
   telnet: ['tunnel'],
+  ftp: ['ftp'],
+  sftp: ['sftp'],
+  gdb: ['tunnel'],
 }
 
 function inferBackend(capability: TargetCapability): Backend {

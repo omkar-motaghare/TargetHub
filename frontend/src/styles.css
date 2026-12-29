@@ -939,3 +939,86 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 	.tile,
 	.tile-details-panel { transition: none; }
 }
+.file-transfer-connect {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  max-width: 720px;
+}
+
+.file-transfer-connect label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+
+.file-transfer-wide,
+.file-transfer-actions {
+  grid-column: 1 / -1;
+}
+
+.file-transfer-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.file-transfer-key {
+  min-height: 8rem;
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+}
+
+.file-transfer-table-wrap {
+  overflow-x: auto;
+}
+
+.file-transfer-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.file-transfer-table th,
+.file-transfer-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.file-transfer-table th:last-child,
+.file-transfer-table td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.file-transfer-upload {
+  cursor: pointer;
+}
+
+.file-transfer-upload input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.text-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  font: inherit;
+}
+
+@media (max-width: 640px) {
+  .file-transfer-connect {
+    grid-template-columns: 1fr;
+  }
+
+  .file-transfer-wide,
+  .file-transfer-actions {
+    grid-column: auto;
+  }
+}

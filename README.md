@@ -156,6 +156,7 @@ See the [current project status](docs/project-status.md), [roadmap](docs/develop
 - [User guide](docs/user-guide/using-targethub.md)
 - [Administration](docs/admin-guide/administration.md)
 - [Team adoption and access-control playbook](docs/targethub-team-adoption-playbook.md)
+- [Project continuation handoff (2026-12-28)](docs/project-continuation-2026-12-28.md)
 - [Agent guide](docs/agents/agent-guide.md)
 - [Raspberry Pi](docs/agents/raspberry-pi.md)
 - [Architecture](docs/architecture/overview.md)

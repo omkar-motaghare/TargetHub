@@ -22,6 +22,25 @@ export type WaitlistEntry = {
   position?: number
   reservation_id?: string
 }
+export type FileTransferProtocol = 'ftp' | 'sftp'
+export type FileEntry = {
+  name: string
+  path: string
+  kind: 'file' | 'directory'
+  size_bytes: number | null
+  modified_at: string | null
+}
+export type FileTransfer = {
+  transfer_id: string
+  direction: 'upload' | 'download'
+  path: string
+  name: string
+  size_bytes: number | null
+  sha256: string | null
+  status: string
+  created_at: string
+  completed_at: string | null
+}
 export type Artifact = { id: string; name: string; description?: string; size_bytes: number; sha256: string }
 export type Team = { id: string; name: string; description?: string; members: string[]; target_ids: string[] }
 export type TranscriptHit = {
@@ -80,6 +99,22 @@ export class HubClient {
     if (!response.ok) throw new HubError(response.status, await detail(response))
     const text = await response.text()
     return (text ? JSON.parse(text) : undefined) as T
+  }
+
+  private async requestBytes(method: string, path: string): Promise<Uint8Array> {
+    const headers: Record<string, string> = {}
+    if (this.token) headers.Authorization = `Bearer ${this.token}`
+    let response: Response
+    try {
+      response = await this.doFetch(`${this.baseUrl.replace(/\/$/, '')}/api/v1${path}`, {
+        method,
+        headers,
+      })
+    } catch (error) {
+      throw new HubError(0, `Cannot reach TargetHub: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!response.ok) throw new HubError(response.status, await detail(response))
+    return new Uint8Array(await response.arrayBuffer())
   }
 
   /**
@@ -243,6 +278,74 @@ export class HubClient {
       `/sessions/${encodeURIComponent(sessionId)}/execute`,
       { operation: 'deploy', params },
     )
+  }
+
+  openFileSession(
+    sessionId: string,
+    payload: { username: string; password?: string; private_key?: string; passphrase?: string },
+  ): Promise<{ session_id: string; protocol: FileTransferProtocol; connected: boolean; root: '/' }> {
+    return this.request('POST', `/sessions/${encodeURIComponent(sessionId)}/files/open`, payload)
+  }
+
+  listSessionFiles(
+    sessionId: string,
+    path = '/',
+  ): Promise<{ session_id: string; path: string; entries: FileEntry[]; truncated: boolean }> {
+    const query = new URLSearchParams({ path })
+    return this.request('GET', `/sessions/${encodeURIComponent(sessionId)}/files?${query}`)
+  }
+
+  reserveFileUpload(
+    sessionId: string,
+    path: string,
+    sizeBytes: number,
+    sha256: string,
+  ): Promise<FileTransfer> {
+    return this.request('POST', `/sessions/${encodeURIComponent(sessionId)}/files/upload`, {
+      path,
+      size_bytes: sizeBytes,
+      sha256,
+    })
+  }
+
+  async uploadFileContent(sessionId: string, transferId: string, data: Uint8Array): Promise<FileTransfer> {
+    const headers: Record<string, string> = {}
+    if (this.token) headers.Authorization = `Bearer ${this.token}`
+    headers['Content-Type'] = 'application/octet-stream'
+    headers['Content-Length'] = String(data.byteLength)
+    const body = Buffer.from(data)
+    const response = await this.doFetch(
+      `${this.baseUrl.replace(/\/$/, '')}/api/v1/sessions/${encodeURIComponent(sessionId)}/files/transfers/${encodeURIComponent(transferId)}/upload-content`,
+      {
+        method: 'PUT',
+        headers,
+        body,
+      },
+    )
+    if (!response.ok) throw new HubError(response.status, await detail(response))
+    return (await response.json()) as FileTransfer
+  }
+
+  reserveFileDownload(sessionId: string, path: string): Promise<FileTransfer> {
+    return this.request('POST', `/sessions/${encodeURIComponent(sessionId)}/files/download`, { path })
+  }
+
+  getFileTransfer(sessionId: string, transferId: string): Promise<FileTransfer> {
+    return this.request(
+      'GET',
+      `/sessions/${encodeURIComponent(sessionId)}/files/transfers/${encodeURIComponent(transferId)}`,
+    )
+  }
+
+  getFileTransferContent(sessionId: string, transferId: string): Promise<Uint8Array> {
+    return this.requestBytes(
+      'GET',
+      `/sessions/${encodeURIComponent(sessionId)}/files/transfers/${encodeURIComponent(transferId)}/content`,
+    )
+  }
+
+  closeFileSession(sessionId: string): Promise<{ connected: false }> {
+    return this.request('POST', `/sessions/${encodeURIComponent(sessionId)}/files/close`)
   }
 
   searchTranscripts(text: string, targetId?: string): Promise<{ hits: TranscriptHit[]; truncated: boolean }> {

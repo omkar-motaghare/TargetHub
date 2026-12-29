@@ -150,4 +150,35 @@ describe('HubClient completed client surfaces', () => {
     expect(socket.send).toHaveBeenCalledTimes(2)
     expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'auth', token: 'secret' }))
   })
+
+  it('handles file-transfer open/list/upload/download/close endpoints', async () => {
+    const calls: string[] = []
+    const hub = new HubClient(
+      'http://hub.test/',
+      'tok',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+        if (url.includes('/upload-content')) return new Response(JSON.stringify({ transfer_id: 'u1', status: 'staged' }))
+        if (url.includes('/transfers/d1/content')) return new Response(new Uint8Array([1, 2, 3]))
+        if (url.includes('/transfers/')) return new Response(JSON.stringify({ transfer_id: 'u1', status: 'completed' }))
+        if (url.endsWith('/files/open')) return new Response(JSON.stringify({ connected: true, protocol: 'sftp', root: '/', session_id: 's1' }))
+        if (url.includes('/files?')) return new Response(JSON.stringify({ session_id: 's1', path: '/', entries: [], truncated: false }))
+        if (url.endsWith('/files/upload')) return new Response(JSON.stringify({ transfer_id: 'u1', status: 'pending' }))
+        if (url.endsWith('/files/download')) return new Response(JSON.stringify({ transfer_id: 'd1', status: 'pending' }))
+        if (url.endsWith('/files/close')) return new Response(JSON.stringify({ connected: false }))
+        return new Response(JSON.stringify({}))
+      }) as unknown as typeof fetch,
+    )
+
+    expect(await hub.openFileSession('s1', { username: 'alice', password: 'secret' })).toMatchObject({ connected: true })
+    expect(await hub.listSessionFiles('s1', '/')).toMatchObject({ path: '/' })
+    expect(await hub.reserveFileUpload('s1', '/fw.bin', 3, 'a'.repeat(64))).toMatchObject({ transfer_id: 'u1' })
+    expect(await hub.uploadFileContent('s1', 'u1', new Uint8Array([1, 2, 3]))).toMatchObject({ status: 'staged' })
+    expect(await hub.reserveFileDownload('s1', '/fw.bin')).toMatchObject({ transfer_id: 'd1' })
+    expect(await hub.getFileTransfer('s1', 'u1')).toMatchObject({ status: 'completed' })
+    expect(Array.from(await hub.getFileTransferContent('s1', 'd1'))).toEqual([1, 2, 3])
+    expect(await hub.closeFileSession('s1')).toEqual({ connected: false })
+    expect(calls).toContain('POST http://hub.test/api/v1/sessions/s1/files/open')
+  })
 })

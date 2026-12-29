@@ -16,6 +16,8 @@ artifacts and deployments, TCP tunnels, transcript search, teams and usage repor
 | `TargetHub: Open/Stop Tunnel` | expose an active tunnel session on localhost |
 | `TargetHub: Manage Artifacts` | upload, list or delete firmware artifacts |
 | `TargetHub: Deploy Firmware` | deploy an artifact or URL to an active deploy session |
+| `TargetHub: Transfer Files (FTP/SFTP)` | open/list/upload/download/close reservation-bound file sessions |
+| `TargetHub: Start Cortex-Debug Session` | reserve + optional deploy + open gdb tunnel + launch Cortex-Debug |
 | `TargetHub: Search Serial Transcripts` | find text in recorded serial output |
 | `TargetHub: Show Teams` | show the signed-in user's teams |
 | `TargetHub: Show Usage Report` | show a lab usage report (admin) |
@@ -24,6 +26,17 @@ Set `targethub.url` (default `http://127.0.0.1:5051`; use `https://` in producti
 The extension can also create the matching active session from one of your reservations.
 It never stores passwords. Tokens created by VS Code are tracked and revoked on sign-out;
 manually entered personal tokens are forgotten locally.
+
+## Debugger workflow
+
+`TargetHub: Start Cortex-Debug Session` performs this flow:
+
+1. Select an active reservation.
+2. Optionally deploy firmware from an artifact or URL+SHA256.
+3. Open a `gdb` TargetHub session.
+4. Start a localhost tunnel to the Agent-side GDB endpoint.
+5. Create or update `.vscode/launch.json` with a Cortex-Debug external server configuration.
+6. Launch VS Code debugging and clean up tunnel/session when the debug session terminates.
 
 ## Develop
 

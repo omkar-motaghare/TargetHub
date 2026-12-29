@@ -12,6 +12,25 @@ production server, or a secret environment variable (`api_key_env`, `bearer_toke
 on the server. The same problems appear on each affected target in **Admin → Targets**. Start here after
 installing, upgrading or changing `.env`.
 
+It also surfaces operations counters so you can triage quickly: reservations ending soon (using the
+configured warning window), age of the oldest waiting waitlist entry, enabled/failing health checks,
+targets quarantined by health checks, and active/ready browser file transfers.
+
+```bash
+targethub overview         # JSON snapshot for dashboards/automation
+targethub overview --csv   # one-row CSV snapshot
+targethub issues --severity error --limit 20
+```
+
+API endpoints:
+
+- `GET /api/v1/system/overview`
+- `GET /api/v1/system/overview.csv`
+- `GET /api/v1/system/issues?severity=all|error|warning&offset=0&limit=100`
+
+`overview` accepts `severity` and `issues_limit` filters for the embedded issue list. Use
+`/system/issues` when you need paginated issue feeds for external dashboards or ops bots.
+
 ## Users and roles
 
 **Admin → Users** supports both direct account creation (username, display name, e-mail, role and a
@@ -81,7 +100,7 @@ A target has one or more capabilities. Each is backed by one of these:
 
 | Backend | Where it runs | Use for |
 | --- | --- | --- |
-| **Agent hardware** | On an agent host | Serial consoles (USB-serial, COM ports), project-specific deploy/update commands, SSH/Telnet/HTTP/GDB tunnels. Pick the agent and one of the resources it reported. |
+| **Agent hardware** | On an agent host | Serial consoles, deploy/update commands, SSH/Telnet/HTTP/GDB tunnels and reservation-bound FTP/SFTP files. Pick a reported matching resource. |
 | **DD power system (server)** | On the TargetHub server | DD relay endpoints. No agent needed. See [DD power](../power/dd-power.md). |
 | **HTTP bridge (server, JSON config)** | On the TargetHub server | Deploy, debugger and network bridges that implement TargetHub's REST contract. |
 | **Simulated (demo only)** | Server | Demos and training. Refused unless `ALLOW_SIMULATED_PROVIDERS=true`. |
@@ -96,6 +115,23 @@ Raw forwarding remains separate from browser SSH/Telnet. Map browser SSH and Tel
 `tunnel` resource with matching protocol. SSH additionally requires a valid `SHA256:<base64>` pin.
 Never clear a mismatch to restore access; rotate the pin only after verifying the key out of band.
 Deploy the Hub migration and matching Agent runtime before enabling a browser terminal on that Agent.
+
+FTP/SFTP capabilities are Agent-backed only. A file resource's `root`, FTP passive range or SFTP host-key
+pin remains local to the Agent. The Hub never accepts credentials in managed resource metadata.
+
+| File-transfer setting (`.env`) | Default | Meaning |
+| --- | --- | --- |
+| `FILE_TRANSFER_DIR` | `file_transfers` | Private shared spool; Docker mounts `file_transfers:/data/file-transfers`. |
+| `FILE_TRANSFER_SHARED` | `false` | Set `true` for the deployed shared-volume topology. |
+| `FILE_TRANSFER_GLOBAL_MAX_BYTES` / `ACTIVE` | 20 GiB / 100 | Global admitted spool bytes and active transfers. |
+| `FILE_TRANSFER_USER_MAX_BYTES` / `ACTIVE` | 2 GiB / 4 | Per-user limits. |
+| `FILE_TRANSFER_AGENT_MAX_BYTES` / `ACTIVE` | 4 GiB / 8 | Per-Agent limits. |
+| `FILE_TRANSFER_MAX_FILE_BYTES` | 512 MiB | Per-file limit. |
+| `FILE_TRANSFER_TTL_SECONDS` | 3600 | Upper lifetime for ready and incomplete spool state. |
+
+Every Hub worker must see the same `FILE_TRANSFER_DIR`. Local disk is supported only for a single worker;
+multi-worker deployments must use a persistent shared mount. Reject a deployment if different workers
+cannot read the same transfer directory.
 
 ## Agents
 
@@ -169,6 +205,7 @@ so choose the interval and quiet hours accordingly.
   held, per target, per user and as a share of all booked time.
 - **Per-user** booked and idle hours.
 - **Waitlist**: how many entries were fulfilled, expired or cancelled, and the average and longest wait.
+  The summary also exposes median and p95 wait, plus a status-count map for dashboards.
 
 Automated health checks (`healthcheck` user) are not counted as usage.
 
@@ -232,8 +269,13 @@ that its file is missing and it must be uploaded again.
 | Default duration | 60 min | Preselected in the reserve dialog |
 | Max advance booking | 30 days | How far ahead a reservation may start |
 | Max active reservations per user | 0 (no limit) | Concurrent reservations one user may hold |
+| Max active sessions per reservation | 0 (no limit) | How many sessions one reservation may keep open at once |
 | Expiry warning | 10 min | "Ending soon" notification before the end (0 = off) |
 | Allow extend when waitlisted | off | If off, nobody can extend while others are waiting |
+| Target cooldown | 0 min | Minimum idle gap between consecutive reservations on the same board |
+| Blocked weekdays | none | Weekdays where non-admin users cannot start reservations (0=Mon .. 6=Sun) |
+| Overview waitlist stale threshold | 120 min | Add a warning issue when oldest waiting entry crosses this age |
+| Overview ending-soon alert count | 5 | Add a warning issue when this many reservations are ending soon |
 | Waitlist entry lifetime | 24 h | Unfulfilled entries expire |
 | Transcript retention | 30 days | Serial transcripts are deleted afterwards |
 | Audit retention | 365 days | Audit entries are deleted afterwards |

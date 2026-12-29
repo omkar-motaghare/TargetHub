@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { basename, dirname } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
 import { type RawData } from 'ws'
 import * as vscode from 'vscode'
@@ -7,6 +10,9 @@ import { HubClient, HubError, type Session } from './client'
 const TOKEN_KEY = 'targethub.token'
 const TOKEN_ID_KEY = 'targethub.tokenId'
 const DURATIONS = ['30', '60', '120', '240']
+const FILE_TRANSFER_TERMINAL = new Set(['completed', 'failed', 'cancelled', 'expired', 'ready'])
+
+type FileProtocol = 'ftp' | 'sftp'
 
 async function client(context: vscode.ExtensionContext): Promise<HubClient> {
   const url = vscode.workspace.getConfiguration('targethub').get<string>('url', 'http://127.0.0.1:5051')
@@ -34,6 +40,48 @@ async function pick<T extends vscode.QuickPickItem>(items: T[], placeHolder: str
 async function askMinutes(): Promise<number | undefined> {
   const choice = await vscode.window.showQuickPick(DURATIONS.map((value) => `${value} minutes`), { placeHolder: 'Duration' })
   return choice ? Number.parseInt(choice, 10) : undefined
+}
+
+async function waitFileTransfer(
+  hub: HubClient,
+  sessionId: string,
+  transferId: string,
+): Promise<{ transfer_id: string; status: string }> {
+  let current = await hub.getFileTransfer(sessionId, transferId)
+  while (!FILE_TRANSFER_TERMINAL.has(current.status)) {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    current = await hub.getFileTransfer(sessionId, transferId)
+  }
+  return current
+}
+
+function checksum(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+async function workspaceFolder(): Promise<vscode.WorkspaceFolder> {
+  const folders = vscode.workspace.workspaceFolders ?? []
+  if (folders.length === 0) {
+    throw new Error('Open a workspace folder first')
+  }
+  if (folders.length === 1) return folders[0]
+  const chosen = await pick(
+    folders.map((folder) => ({ label: folder.name, folder })),
+    'Select workspace folder',
+  )
+  if (!chosen) throw new Error('Workspace folder selection cancelled')
+  return chosen.folder
+}
+
+async function loadLaunchJson(path: string): Promise<Record<string, unknown>> {
+  try {
+    const raw = await readFile(path, 'utf-8')
+    const parsed = JSON.parse(raw)
+    if (typeof parsed === 'object' && parsed !== null) return parsed as Record<string, unknown>
+  } catch {
+    return { version: '0.2.0', configurations: [] }
+  }
+  return { version: '0.2.0', configurations: [] }
 }
 
 export async function signOut(context: vscode.ExtensionContext, hub: HubClient): Promise<void> {
@@ -593,6 +641,220 @@ export function activate(context: vscode.ExtensionContext): void {
     const days = await vscode.window.showInputBox({ prompt: 'Report period in days', value: '30' })
     if (!days || !/^\d+$/.test(days)) return
     showJson('Usage report', await hub.usageReport(Number.parseInt(days, 10)))
+  })
+
+  register('targethub.files', async () => {
+    const hub = await client(context)
+    const action = await pick(
+      [
+        { label: 'Open file session' },
+        { label: 'List files' },
+        { label: 'Upload file' },
+        { label: 'Download file' },
+        { label: 'Close file session' },
+      ],
+      'File transfer action',
+    )
+    if (!action) return
+
+    const selectFileSession = async (): Promise<{ id: string; label: string } | undefined> => {
+      const current = await hub.activeSessions()
+      const fileSessions = current.filter((session) => session.capability_type === 'ftp' || session.capability_type === 'sftp')
+      if (fileSessions.length) {
+        return pick(
+          fileSessions.map((session) => ({
+            id: session.id,
+            label: `${session.capability_type}: ${session.target_id}`,
+          })),
+          'File session',
+        )
+      }
+      const reservation = await pickReservation(hub, 'Reservation to open a file session on')
+      if (!reservation) return undefined
+      const protocol = await pick(
+        [
+          { label: 'SFTP', value: 'sftp' as FileProtocol },
+          { label: 'FTP', value: 'ftp' as FileProtocol },
+        ],
+        'File protocol',
+      )
+      if (!protocol) return undefined
+      const opened = await hub.openSession(reservation.id, protocol.value)
+      return { id: opened.id, label: `${protocol.value}: ${reservation.label}` }
+    }
+
+    if (action.label === 'Open file session') {
+      const session = await selectFileSession()
+      if (!session) return
+      const username = await vscode.window.showInputBox({ prompt: 'Remote username' })
+      if (!username) return
+      const auth = await pick(
+        [{ label: 'Password' }, { label: 'Private key (SFTP)' }],
+        'Authentication mode',
+      )
+      if (!auth) return
+      if (auth.label.startsWith('Password')) {
+        const password = await vscode.window.showInputBox({ prompt: 'Password', password: true })
+        if (!password) return
+        await hub.openFileSession(session.id, { username, password })
+      } else {
+        const keyPath = await vscode.window.showOpenDialog({ canSelectMany: false, title: 'Select private key file' })
+        if (!keyPath?.[0]) return
+        const privateKey = await readFile(keyPath[0].fsPath, 'utf-8')
+        const passphrase = await vscode.window.showInputBox({ prompt: 'Passphrase (optional)', password: true })
+        await hub.openFileSession(session.id, {
+          username,
+          private_key: privateKey,
+          ...(passphrase ? { passphrase } : {}),
+        })
+      }
+      void vscode.window.showInformationMessage(`TargetHub: file session opened for ${session.label}`)
+      return
+    }
+
+    const session = await selectFileSession()
+    if (!session) return
+
+    if (action.label === 'List files') {
+      const path = await vscode.window.showInputBox({ prompt: 'Remote path', value: '/' })
+      if (!path) return
+      showJson(`Files ${session.label}`, await hub.listSessionFiles(session.id, path))
+      return
+    }
+
+    if (action.label === 'Upload file') {
+      const local = await vscode.window.showOpenDialog({ canSelectMany: false, title: 'Select local file' })
+      if (!local?.[0]) return
+      const remote = await vscode.window.showInputBox({
+        prompt: 'Remote destination path',
+        value: `/${basename(local[0].fsPath)}`,
+      })
+      if (!remote) return
+      const payload = await readFile(local[0].fsPath)
+      const transfer = await hub.reserveFileUpload(session.id, remote, payload.byteLength, checksum(payload))
+      await hub.uploadFileContent(session.id, transfer.transfer_id, payload)
+      const done = await waitFileTransfer(hub, session.id, transfer.transfer_id)
+      if (done.status !== 'completed') throw new Error(`Upload finished with status ${done.status}`)
+      void vscode.window.showInformationMessage(`TargetHub: uploaded ${basename(local[0].fsPath)}`)
+      return
+    }
+
+    if (action.label === 'Download file') {
+      const remote = await vscode.window.showInputBox({ prompt: 'Remote file path', value: '/' })
+      if (!remote) return
+      const target = await vscode.window.showSaveDialog({ title: 'Save downloaded file as' })
+      if (!target) return
+      const transfer = await hub.reserveFileDownload(session.id, remote)
+      const done = await waitFileTransfer(hub, session.id, transfer.transfer_id)
+      if (done.status !== 'ready') throw new Error(`Download finished with status ${done.status}`)
+      const content = await hub.getFileTransferContent(session.id, transfer.transfer_id)
+      await mkdir(dirname(target.fsPath), { recursive: true })
+      await writeFile(target.fsPath, content)
+      void vscode.window.showInformationMessage(`TargetHub: downloaded to ${target.fsPath}`)
+      return
+    }
+
+    await hub.closeFileSession(session.id)
+    void vscode.window.showInformationMessage(`TargetHub: file session closed for ${session.label}`)
+  })
+
+  const activeDebug = new Map<string, { tunnel: ActiveTunnel; hub: HubClient; sessionId: string }>()
+  context.subscriptions.push(
+    vscode.debug.onDidTerminateDebugSession((ended) => {
+      const key = ended.name
+      const active = activeDebug.get(key)
+      if (!active) return
+      active.tunnel.dispose()
+      void active.hub.closeSession(active.sessionId).catch(() => undefined)
+      activeDebug.delete(key)
+    }),
+  )
+
+  register('targethub.debugger', async () => {
+    const hub = await client(context)
+    const reservation = await pickReservation(hub, 'Reservation for debugger session')
+    if (!reservation) return
+
+    const deployChoice = await pick(
+      [
+        { label: 'Skip deploy' },
+        { label: 'Deploy from artifact' },
+        { label: 'Deploy from URL + SHA256' },
+      ],
+      'Deploy before debugging?',
+    )
+    if (!deployChoice) return
+    if (deployChoice.label === 'Deploy from artifact') {
+      const artifact = await pick(
+        (await hub.listArtifacts()).map((item) => ({
+          label: item.name,
+          description: `${item.size_bytes} bytes`,
+          detail: item.description,
+          id: item.id,
+        })),
+        'Artifact to deploy',
+      )
+      if (!artifact) return
+      const deploySession = await hub.openSession(reservation.id, 'deploy')
+      await hub.deploy(deploySession.id, { artifact_id: artifact.id })
+      await hub.closeSession(deploySession.id)
+    } else if (deployChoice.label === 'Deploy from URL + SHA256') {
+      const url = await vscode.window.showInputBox({ prompt: 'Firmware URL' })
+      if (!url) return
+      const sha256 = await vscode.window.showInputBox({ prompt: 'SHA-256 checksum' })
+      if (!sha256) return
+      const deploySession = await hub.openSession(reservation.id, 'deploy')
+      await hub.deploy(deploySession.id, { url, sha256 })
+      await hub.closeSession(deploySession.id)
+    }
+
+    const executable = await vscode.window.showInputBox({
+      prompt: 'Path to local ELF executable for Cortex-Debug',
+      value: '${workspaceFolder}/build/firmware.elf',
+    })
+    if (!executable) return
+
+    const gdbSession = await hub.openSession(reservation.id, 'gdb')
+    let tunnel: ActiveTunnel | undefined
+    try {
+      tunnel = await startTunnel(hub, gdbSession.id, 0, output)
+      const folder = await workspaceFolder()
+      const vscodeDir = `${folder.uri.fsPath}/.vscode`
+      const launchPath = `${vscodeDir}/launch.json`
+      await mkdir(vscodeDir, { recursive: true })
+      const launch = await loadLaunchJson(launchPath)
+      const configurations = Array.isArray(launch.configurations) ? [...launch.configurations] : []
+      const name = `TargetHub Debug ${reservation.label}`
+      const config = {
+        name,
+        type: 'cortex-debug',
+        request: 'launch',
+        servertype: 'external',
+        gdbTarget: `127.0.0.1:${tunnel.port}`,
+        cwd: '${workspaceFolder}',
+        executable,
+        runToEntryPoint: 'main',
+      }
+      const index = configurations.findIndex((item) => typeof item === 'object' && item !== null && (item as { name?: string }).name === name)
+      if (index >= 0) configurations[index] = config
+      else configurations.push(config)
+      launch.configurations = configurations
+      await writeFile(launchPath, `${JSON.stringify(launch, null, 2)}\n`, 'utf-8')
+
+      activeDebug.set(name, { tunnel, hub, sessionId: gdbSession.id })
+      const started = await vscode.debug.startDebugging(folder, name)
+      if (!started) {
+        activeDebug.delete(name)
+        tunnel.dispose()
+        await hub.closeSession(gdbSession.id)
+        throw new Error('VS Code failed to start Cortex-Debug')
+      }
+      void vscode.window.showInformationMessage(`TargetHub: debugger ready on 127.0.0.1:${tunnel.port}`)
+    } catch (error) {
+      if (tunnel) tunnel.dispose()
+      await hub.closeSession(gdbSession.id).catch(() => undefined)
+      throw error
+    }
   })
 }
 

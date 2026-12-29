@@ -129,15 +129,43 @@ class WaitlistService:
         self.db.commit()
         return changed == 1
 
+    def _recent_fulfilled_counts(self, now: datetime) -> dict[str, int]:
+        horizon = now - timedelta(hours=self.policy.waitlist_entry_ttl_hours)
+        rows = self.db.scalars(
+            select(WaitlistEntry).where(
+                WaitlistEntry.status == "fulfilled",
+                WaitlistEntry.fulfilled_at >= horizon,
+            )
+        ).all()
+        counts: dict[str, int] = {}
+        for row in rows:
+            counts[row.user_id] = counts.get(row.user_id, 0) + 1
+        return counts
+
+    @staticmethod
+    def _entry_priority(entry: WaitlistEntry, recent_fulfilled_count: int) -> datetime:
+        """Fair queue ordering with bounded anti-starvation penalty.
+
+        We keep FIFO as the base order, but users with many recent fulfilled
+        waitlist entries get a small delay so one person cannot repeatedly win a
+        busy queue. The delay is capped, so older entries still rise naturally.
+        """
+
+        base = _as_utc(entry.created_at) or datetime.min.replace(tzinfo=UTC)
+        penalty_steps = min(max(recent_fulfilled_count, 0), 4)
+        return base + timedelta(minutes=10 * penalty_steps)
+
     def process(self, now: datetime | None = None) -> int:
         """Fulfil waiting entries in FIFO order; returns how many got a reservation."""
         now = now or datetime.now(UTC)
         fulfilled = 0
+        recent_fulfilled = self._recent_fulfilled_counts(now)
         entries = list(
             self.db.scalars(
-                select(WaitlistEntry).where(WaitlistEntry.status == "waiting").order_by(WaitlistEntry.created_at.asc())
+                select(WaitlistEntry).where(WaitlistEntry.status == "waiting")
             ).all()
         )
+        entries.sort(key=lambda entry: self._entry_priority(entry, recent_fulfilled.get(entry.user_id, 0)))
         for entry in entries:
             if _as_utc(entry.expires_at) and _as_utc(entry.expires_at) <= now:
                 if self._claim(entry.id, "waiting", "expired"):
@@ -176,6 +204,7 @@ class WaitlistService:
             entry.reservation_id = reservation.id
             entry.fulfilled_at = now
             self.db.commit()
+            recent_fulfilled[entry.user_id] = recent_fulfilled.get(entry.user_id, 0) + 1
             fulfilled += 1
             target = self.targets.get(reservation.target_id)
             name = target.name if target else reservation.target_id

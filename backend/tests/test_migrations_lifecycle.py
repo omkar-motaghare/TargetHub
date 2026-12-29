@@ -27,7 +27,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-EXPECTED_HEAD = "20261228_01"
+EXPECTED_HEAD = "20261228_02"
 
 
 def _alembic_head() -> str:
@@ -265,3 +265,31 @@ def test_agent_config_migration_downgrade_and_reupgrade(tmp_path: Path):
     _run_alembic(db_url, "upgrade", "head")
     engine = create_engine(db_url)
     assert "agent_config_versions" in inspect(engine).get_table_names()
+
+
+def test_file_transfer_migration_is_additive_and_reversible(tmp_path: Path):
+    db_path = tmp_path / "file-transfer-migration.sqlite3"
+    db_url = f"sqlite:///{db_path}"
+    _run_alembic(db_url, "upgrade", "20261228_01")
+    before = inspect(create_engine(db_url))
+    assert "file_transfers" not in before.get_table_names()
+    assert "agent_operations" in before.get_table_names()
+
+    _run_alembic(db_url, "upgrade", "head")
+    after = inspect(create_engine(db_url))
+    assert {"file_transfers", "file_transfer_quota_usage"}.issubset(
+        set(after.get_table_names())
+    )
+    with create_engine(db_url).connect() as connection:
+        global_quota = connection.execute(
+            text(
+                "SELECT reserved_bytes, active_count FROM file_transfer_quota_usage "
+                "WHERE scope_kind='global' AND scope_id=''"
+            )
+        ).one()
+        assert tuple(global_quota) == (0, 0)
+
+    _run_alembic(db_url, "downgrade", "20261228_01")
+    reverted = inspect(create_engine(db_url))
+    assert "file_transfers" not in reverted.get_table_names()
+    assert "agent_operations" in reverted.get_table_names()

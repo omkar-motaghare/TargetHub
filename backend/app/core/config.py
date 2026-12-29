@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     host: str = "0.0.0.0"
     port: int = 8000
+    api_workers: int | None = None
 
     log_level: str = "INFO"
 
@@ -66,6 +67,23 @@ class Settings(BaseSettings):
     artifact_s3_endpoint_url: str = ""
     artifact_s3_region: str = ""
 
+    # Shared Hub spool for reservation-bound browser file transfers.
+    file_transfer_dir: str = "file_transfers"
+    file_transfer_shared: bool = False
+    file_transfer_global_max_bytes: int = 20 * 1024 * 1024 * 1024
+    file_transfer_global_max_active: int = 100
+    file_transfer_user_max_bytes: int = 2 * 1024 * 1024 * 1024
+    file_transfer_user_max_active: int = 4
+    file_transfer_agent_max_bytes: int = 4 * 1024 * 1024 * 1024
+    file_transfer_agent_max_active: int = 8
+    file_transfer_max_file_bytes: int = 512 * 1024 * 1024
+    file_transfer_ttl_seconds: int = 3600
+    file_transfer_callback_ttl_seconds: int = 900
+    file_transfer_io_timeout_seconds: float = 60.0
+    file_transfer_connect_timeout_seconds: float = 10.0
+    file_transfer_max_entries: int = 1000
+    file_transfer_chunk_bytes: int = 1024 * 1024
+
     # Background lab maintenance (expiry, warnings, waitlist, retention).
     scheduler_enabled: bool = True
     scheduler_interval_seconds: int = 30
@@ -93,6 +111,43 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"SECRET_KEY must be a random value of at least {MIN_SECRET_KEY_LENGTH} "
                 "characters unless ENVIRONMENT=development"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_file_transfer_limits(self) -> "Settings":
+        positive = (
+            self.file_transfer_global_max_bytes,
+            self.file_transfer_global_max_active,
+            self.file_transfer_user_max_bytes,
+            self.file_transfer_user_max_active,
+            self.file_transfer_agent_max_bytes,
+            self.file_transfer_agent_max_active,
+            self.file_transfer_max_file_bytes,
+            self.file_transfer_ttl_seconds,
+            self.file_transfer_callback_ttl_seconds,
+            self.file_transfer_io_timeout_seconds,
+            self.file_transfer_connect_timeout_seconds,
+            self.file_transfer_max_entries,
+            self.file_transfer_chunk_bytes,
+        )
+        if any(value <= 0 for value in positive):
+            raise ValueError("FILE_TRANSFER_* limits must be positive")
+        if self.file_transfer_max_file_bytes > min(
+            self.file_transfer_global_max_bytes,
+            self.file_transfer_user_max_bytes,
+            self.file_transfer_agent_max_bytes,
+        ):
+            raise ValueError("FILE_TRANSFER_MAX_FILE_BYTES exceeds a spool byte quota")
+        if self.file_transfer_chunk_bytes > 1024 * 1024:
+            raise ValueError("FILE_TRANSFER_CHUNK_BYTES cannot exceed 1 MiB")
+        if (
+            self.api_workers is not None
+            and self.api_workers > 1
+            and not self.file_transfer_shared
+        ):
+            raise ValueError(
+                "multi-worker TargetHub requires a shared persistent FILE_TRANSFER_DIR"
             )
         return self
 
