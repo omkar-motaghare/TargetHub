@@ -7,6 +7,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 import pytest
 
 from app.core.exceptions import ConflictResource
+from app.services.lab_settings import ReservationPolicy
 from app.services.session_service import SessionService
 
 
@@ -90,6 +91,9 @@ class FakeSessionRepo:
 
     def list(self, user_id=None, target_id=None):
         return self.items
+
+    def active_count_for_reservation(self, reservation_id):
+        return sum(1 for item in self.items if item.reservation_id == reservation_id and item.status == "active")
 
     def create(self, session):
         self.items.append(session)
@@ -254,3 +258,24 @@ def test_create_session_rejects_disabled_agent():
     service = _service(reservation, target)
     with pytest.raises(ConflictResource, match="disabled"):
         service.create_session("r1", "user1", "serial")
+
+
+def test_create_session_respects_active_session_limit_per_reservation():
+    reservation = _active_reservation()
+    cap_a = _mapped_serial_capability(cap_id="cap-a")
+    cap_b = _mapped_serial_capability(cap_id="cap-b")
+    cap_b.provider_key = "serial-2"
+    cap_b.resource.id = "res-2"
+    cap_b.resource_id = "res-2"
+    target = FakeTarget("t1", capabilities=[cap_a, cap_b])
+    service = SessionService(
+        FakeSessionRepo(),
+        FakeReservationRepo([reservation]),
+        FakeTargetRepo([target]),
+        policy=ReservationPolicy(max_active_sessions_per_reservation=1),
+    )
+
+    service.create_session("r1", "user1", "serial", capability_id="cap-a")
+
+    with pytest.raises(ConflictResource, match="policy limit is 1"):
+        service.create_session("r1", "user1", "serial", capability_id="cap-b")

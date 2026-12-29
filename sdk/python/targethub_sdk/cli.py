@@ -167,6 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="print this table as CSV instead of the JSON summary",
     )
 
+    overview = sub.add_parser("overview", help="admin system overview with queue/health/transfer counters")
+    overview.add_argument("--csv", action="store_true", help="print overview as CSV")
+
     token = sub.add_parser("token", help="manage personal API tokens")
     token_sub = token.add_subparsers(dest="token_command", required=True)
     token_create = token_sub.add_parser("create")
@@ -592,6 +595,11 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
             sys.stdout.write(client.usage_report_csv(args.csv, args.days))
         else:
             emit(client.usage_report(args.days))
+    elif command == "overview":
+        if args.csv:
+            sys.stdout.write(client.system_overview_csv())
+        else:
+            emit(client.system_overview())
     elif command == "artifact":
         if args.artifact_command == "upload":
             emit(client.upload_artifact(args.path, args.description))

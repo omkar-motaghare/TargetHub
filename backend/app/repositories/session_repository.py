@@ -34,6 +34,13 @@ class SessionRepository:
             statement = statement.where(TargetSession.target_id == target_id)
         return list(self.db.scalars(statement).all())
 
+    def active_count_for_reservation(self, reservation_id: str) -> int:
+        return int(
+            self.db.query(TargetSession)
+            .filter(TargetSession.reservation_id == reservation_id, TargetSession.status == "active")
+            .count()
+        )
+
     def expire_due(self, now: datetime) -> int:
         statement = select(TargetSession).where(
             TargetSession.status == "active",

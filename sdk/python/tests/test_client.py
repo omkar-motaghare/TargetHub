@@ -270,6 +270,24 @@ def test_artifact_notification_and_health_helpers():
     ]
 
 
+def test_system_overview_helpers():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        if request.url.path.endswith("/overview.csv"):
+            return httpx.Response(200, text="targets_total\n1\n")
+        return httpx.Response(200, json={"targets": {"total": 1}, "issues": []})
+
+    client = TargetHubClient("http://hub", transport=httpx.MockTransport(handler))
+    assert client.system_overview()["targets"]["total"] == 1
+    assert client.system_overview_csv() == "targets_total\n1\n"
+    assert seen == [
+        ("GET", "/api/v1/system/overview"),
+        ("GET", "/api/v1/system/overview.csv"),
+    ]
+
+
 def test_file_transfer_helpers_cover_open_list_upload_download_close(tmp_path):
     upload_file = tmp_path / "fw.bin"
     upload_file.write_bytes(b"abc")

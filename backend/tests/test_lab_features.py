@@ -10,6 +10,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from app.models.lab import WaitlistEntry
 from app.models.reservation import Reservation
 from app.services.scheduler import run_maintenance
 from tests.helpers import api_client, auth, bootstrap, create_user, enroll_agent, heartbeat, reserve
@@ -195,6 +196,49 @@ def test_waitlist_can_be_left_and_rejoined(tmp_path, monkeypatch):
         assert again["status"] == "waiting"
         client.post(f"/api/v1/reservations/{held['id']}/release", headers=auth(alice))
         assert client.get("/api/v1/reservations", headers=auth(bob)).json()[0]["target_id"] == board["id"]
+
+
+def test_waitlist_prioritises_users_with_fewer_recent_fulfilments(tmp_path, monkeypatch):
+    with api_client(tmp_path, monkeypatch) as (client, session_local):
+        admin = bootstrap(client)
+        alice, bob = create_user(client, admin, "alice"), create_user(client, admin, "bob")
+        board = _target(client, admin, "B1")
+        held = reserve(client, admin, board["id"], minutes=20)
+
+        now = datetime.now(UTC)
+        with session_local() as db:
+            db.add_all(
+                [
+                    WaitlistEntry(
+                        user_id="alice",
+                        target_id=board["id"],
+                        duration_minutes=30,
+                        status="fulfilled",
+                        created_at=now - timedelta(hours=2),
+                        fulfilled_at=now - timedelta(hours=1, minutes=30),
+                    ),
+                    WaitlistEntry(
+                        user_id="alice",
+                        target_id=board["id"],
+                        duration_minutes=30,
+                        status="fulfilled",
+                        created_at=now - timedelta(hours=1, minutes=50),
+                        fulfilled_at=now - timedelta(hours=1, minutes=20),
+                    ),
+                ]
+            )
+            db.commit()
+
+        first = client.post("/api/v1/waitlist", json={"target_id": board["id"], "duration_minutes": 30}, headers=auth(alice))
+        second = client.post("/api/v1/waitlist", json={"target_id": board["id"], "duration_minutes": 30}, headers=auth(bob))
+        assert first.status_code == 201 and second.status_code == 201
+
+        client.post(f"/api/v1/reservations/{held['id']}/release", headers=auth(admin))
+
+        bob_reservations = client.get("/api/v1/reservations", headers=auth(bob)).json()
+        alice_reservations = client.get("/api/v1/reservations", headers=auth(alice)).json()
+        assert len(bob_reservations) == 1 and bob_reservations[0]["target_id"] == board["id"]
+        assert alice_reservations == []
 
 
 def test_scheduler_expires_warns_and_purges(tmp_path, monkeypatch):

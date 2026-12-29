@@ -202,6 +202,26 @@ def test_notifications_and_health_commands(capsys):
     assert ("GET", "/api/v1/targets/t1/health-check/results", {"limit": "3"}) in seen
 
 
+def test_overview_command_json_and_csv(capsys):
+    calls = []
+
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        if request.url.path.endswith("/overview.csv"):
+            return httpx.Response(200, text="targets_total\n1\n")
+        return httpx.Response(200, json={"targets": {"total": 1}, "issues": []})
+
+    assert cli.main(["overview"], factory(handler)) == 0
+    assert json.loads(capsys.readouterr().out)["targets"]["total"] == 1
+
+    assert cli.main(["overview", "--csv"], factory(handler)) == 0
+    assert capsys.readouterr().out == "targets_total\n1\n"
+    assert calls == [
+        ("GET", "/api/v1/system/overview"),
+        ("GET", "/api/v1/system/overview.csv"),
+    ]
+
+
 def test_files_open_with_password_stdin(capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("secret\n"))
     calls = []

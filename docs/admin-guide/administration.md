@@ -12,6 +12,20 @@ production server, or a secret environment variable (`api_key_env`, `bearer_toke
 on the server. The same problems appear on each affected target in **Admin → Targets**. Start here after
 installing, upgrading or changing `.env`.
 
+It also surfaces operations counters so you can triage quickly: reservations ending soon (using the
+configured warning window), age of the oldest waiting waitlist entry, enabled/failing health checks,
+targets quarantined by health checks, and active/ready browser file transfers.
+
+```bash
+targethub overview         # JSON snapshot for dashboards/automation
+targethub overview --csv   # one-row CSV snapshot
+```
+
+API endpoints:
+
+- `GET /api/v1/system/overview`
+- `GET /api/v1/system/overview.csv`
+
 ## Users and roles
 
 **Admin → Users** supports both direct account creation (username, display name, e-mail, role and a
@@ -186,6 +200,7 @@ so choose the interval and quiet hours accordingly.
   held, per target, per user and as a share of all booked time.
 - **Per-user** booked and idle hours.
 - **Waitlist**: how many entries were fulfilled, expired or cancelled, and the average and longest wait.
+  The summary also exposes median and p95 wait, plus a status-count map for dashboards.
 
 Automated health checks (`healthcheck` user) are not counted as usage.
 
@@ -249,8 +264,13 @@ that its file is missing and it must be uploaded again.
 | Default duration | 60 min | Preselected in the reserve dialog |
 | Max advance booking | 30 days | How far ahead a reservation may start |
 | Max active reservations per user | 0 (no limit) | Concurrent reservations one user may hold |
+| Max active sessions per reservation | 0 (no limit) | How many sessions one reservation may keep open at once |
 | Expiry warning | 10 min | "Ending soon" notification before the end (0 = off) |
 | Allow extend when waitlisted | off | If off, nobody can extend while others are waiting |
+| Target cooldown | 0 min | Minimum idle gap between consecutive reservations on the same board |
+| Blocked weekdays | none | Weekdays where non-admin users cannot start reservations (0=Mon .. 6=Sun) |
+| Overview waitlist stale threshold | 120 min | Add a warning issue when oldest waiting entry crosses this age |
+| Overview ending-soon alert count | 5 | Add a warning issue when this many reservations are ending soon |
 | Waitlist entry lifetime | 24 h | Unfulfilled entries expire |
 | Transcript retention | 30 days | Serial transcripts are deleted afterwards |
 | Audit retention | 365 days | Audit entries are deleted afterwards |

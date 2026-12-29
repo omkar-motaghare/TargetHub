@@ -31,11 +31,14 @@ class ReservationPolicy(BaseModel):
     max_advance_days: int = Field(default=30, ge=0, le=365)
     # 0 means unlimited. Admins are exempt from the per-user limit.
     max_active_reservations_per_user: int = Field(default=0, ge=0, le=1000)
+    max_active_sessions_per_reservation: int = Field(default=0, ge=0, le=20)
     default_duration_minutes: int = Field(default=60, ge=5, le=60 * 24)
     expiry_warning_minutes: int = Field(default=10, ge=0, le=240)
     allow_extend_when_waitlisted: bool = False
     target_cooldown_minutes: int = Field(default=0, ge=0, le=24 * 7)
     blocked_weekdays: list[int] = Field(default_factory=list, max_length=7)
+    overview_waitlist_stale_minutes: int = Field(default=120, ge=5, le=60 * 24 * 31)
+    overview_ending_soon_alert_count: int = Field(default=5, ge=1, le=1000)
     waitlist_entry_ttl_hours: int = Field(default=24, ge=1, le=24 * 14)
     transcript_retention_days: int = Field(default=30, ge=1, le=3650)
     audit_retention_days: int = Field(default=365, ge=7, le=3650)

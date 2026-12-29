@@ -540,6 +540,12 @@ class TargetHubClient:
 
     # ------------------------------------------------------------------ admin
 
+    def system_overview(self) -> dict[str, Any]:
+        return self._request("GET", "/system/overview")
+
+    def system_overview_csv(self) -> str:
+        return self._request("GET", "/system/overview.csv", raw=True)
+
     def list_agents(self) -> list[dict[str, Any]]:
         return self._request("GET", "/agents")
 

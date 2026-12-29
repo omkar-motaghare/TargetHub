@@ -28,6 +28,18 @@ def _hours(seconds: float) -> float:
     return round(seconds / 3600, 2)
 
 
+def _percentile(sorted_values: list[float], percentile: float) -> float | None:
+    if not sorted_values:
+        return None
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    rank = max(0.0, min(1.0, percentile)) * (len(sorted_values) - 1)
+    lower = int(rank)
+    upper = min(lower + 1, len(sorted_values) - 1)
+    fraction = rank - lower
+    return round(sorted_values[lower] + (sorted_values[upper] - sorted_values[lower]) * fraction, 1)
+
+
 def resolve_period(start: datetime | None, end: datetime | None, now: datetime | None = None) -> tuple[datetime, datetime]:
     now = now or datetime.now(UTC)
     end = _utc(end) if end else now
@@ -221,11 +233,14 @@ def waitlist_entries(db: Session, start: datetime, end: datetime, targets: dict[
 
 def waitlist_summary(db: Session, start: datetime, end: datetime, targets: dict[str, Target]) -> dict[str, Any]:
     rows = waitlist_entries(db, start, end, targets)
-    waits = [row["wait_minutes"] for row in rows if row["wait_minutes"] is not None]
+    waits = sorted(row["wait_minutes"] for row in rows if row["wait_minutes"] is not None)
     count = {status: sum(1 for row in rows if row["status"] == status) for status in ("fulfilled", "waiting", "cancelled", "expired")}
     return {
         "entries": len(rows),
         **count,
+        "status_counts": count,
         "average_wait_minutes": round(sum(waits) / len(waits), 1) if waits else None,
+        "median_wait_minutes": _percentile(waits, 0.5),
+        "p95_wait_minutes": _percentile(waits, 0.95),
         "longest_wait_minutes": max(waits) if waits else None,
     }
