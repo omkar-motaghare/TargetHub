@@ -66,6 +66,17 @@ class ReservationRepository:
             )
         )
 
+    def active_count_for_target(self, target_id: str) -> int:
+        return int(
+            self.db.scalar(
+                select(func.count()).where(
+                    Reservation.target_id == target_id,
+                    Reservation.status == "active",
+                )
+            )
+            or 0
+        )
+
     def get(self, reservation_id: str):
         return (
             self.db.query(Reservation)

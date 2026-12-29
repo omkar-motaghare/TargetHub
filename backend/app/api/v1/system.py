@@ -142,6 +142,10 @@ def overview(db: DB, _admin=Depends(require_role("admin"))) -> dict[str, Any]:
         "reservations_active": count(Reservation, Reservation.status == "active"),
         "sessions_active": count(TargetSession, TargetSession.status == "active"),
         "waitlist_waiting": count(WaitlistEntry, WaitlistEntry.status == "waiting"),
+        "waitlist_processing": count(WaitlistEntry, WaitlistEntry.status == "processing"),
+        "waitlist_fulfilled": count(WaitlistEntry, WaitlistEntry.status == "fulfilled"),
+        "waitlist_cancelled": count(WaitlistEntry, WaitlistEntry.status == "cancelled"),
+        "waitlist_expired": count(WaitlistEntry, WaitlistEntry.status == "expired"),
         "users": {"total": count(User), "active": count(User, User.is_active.is_(True))},
         "agents": {
             "total": len(agents),

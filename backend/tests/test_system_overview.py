@@ -58,6 +58,11 @@ def test_overview_counts_and_flags_misconfiguration(tmp_path, monkeypatch, dd):
         data = client.get("/api/v1/system/overview", headers=auth(admin)).json()
         assert data["targets"]["total"] == 1 and data["users"]["total"] == 2
         assert data["agents"] == {"total": 1, "online": 1, "disabled": 0}
+        assert data["waitlist_waiting"] == 0
+        assert data["waitlist_processing"] == 0
+        assert data["waitlist_fulfilled"] == 0
+        assert data["waitlist_cancelled"] == 0
+        assert data["waitlist_expired"] == 0
         messages = [issue["message"] for issue in data["issues"]]
         assert any("TH_MISSING_KEY" in m and "B1 · Power" in m for m in messages), messages
 

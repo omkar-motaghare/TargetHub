@@ -57,6 +57,48 @@ def test_policy_limits_duration_advance_and_quota_but_not_admins(tmp_path, monke
         assert _reserve_raw(client, admin, b2["id"], minutes=600).status_code == 201
 
 
+def test_policy_enforces_weekday_blocks_and_target_cooldown(tmp_path, monkeypatch):
+    with api_client(tmp_path, monkeypatch) as (client, _db):
+        admin = bootstrap(client)
+        alice = create_user(client, admin, "alice")
+        policy = client.get("/api/v1/settings/policy", headers=auth(admin)).json()
+        policy.update(target_cooldown_minutes=30, blocked_weekdays=[0])
+        assert client.put("/api/v1/settings/policy", json=policy, headers=auth(admin)).status_code == 200
+
+        board = _target(client, admin, "B1")
+        base = reserve(client, admin, board["id"], minutes=30)
+
+        cooldown_start = datetime.fromisoformat(base["ends_at"]).astimezone(UTC) + timedelta(minutes=5)
+        cooldown_end = cooldown_start + timedelta(minutes=30)
+        blocked = client.post(
+            "/api/v1/reservations",
+            json={
+                "target_id": board["id"],
+                "starts_at": cooldown_start.isoformat(),
+                "ends_at": cooldown_end.isoformat(),
+            },
+            headers=auth(alice),
+        )
+        assert blocked.status_code == 409 and "cooldown" in blocked.json()["detail"]
+
+        now = datetime.now(UTC)
+        next_monday_days = (7 - now.weekday()) % 7
+        if next_monday_days == 0:
+            next_monday_days = 7
+        monday_start = (now + timedelta(days=next_monday_days)).replace(hour=10, minute=0, second=0, microsecond=0)
+        monday_end = monday_start + timedelta(minutes=30)
+        monday = client.post(
+            "/api/v1/reservations",
+            json={
+                "target_id": board["id"],
+                "starts_at": monday_start.isoformat(),
+                "ends_at": monday_end.isoformat(),
+            },
+            headers=auth(alice),
+        )
+        assert monday.status_code == 409 and "weekday" in monday.json()["detail"]
+
+
 def test_extend_updates_reservation_and_sessions_and_respects_next_booking(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)

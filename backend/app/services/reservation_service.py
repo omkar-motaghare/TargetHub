@@ -70,6 +70,8 @@ class ReservationService:
             return
         if starts_at < now - START_SKEW:
             raise ConflictResource("Reservations cannot start in the past")
+        if starts_at.weekday() in set(self.policy.blocked_weekdays):
+            raise ConflictResource("Reservations are blocked on the requested weekday by lab policy")
         duration = ends_at - starts_at
         if duration > timedelta(minutes=self.policy.max_duration_minutes):
             raise ConflictResource(
@@ -107,6 +109,15 @@ class ReservationService:
         ends_at = ends_at.astimezone(UTC)
         self.repository.expire_due(now)
         self._check_user_quota(user_id, privileged)
+        if not privileged and self.policy.target_cooldown_minutes > 0:
+            last_end = self.repository.last_used_at(target_id)
+            if last_end is not None:
+                available_after = _as_utc(last_end) + timedelta(minutes=self.policy.target_cooldown_minutes)
+                if starts_at < available_after:
+                    raise ConflictResource(
+                        "Target cooldown is active until "
+                        f"{available_after.isoformat()}"
+                    )
 
         self.repository.lock_target(target_id)
         conflict = self.repository.find_overlapping_active(target_id, starts_at, ends_at)
