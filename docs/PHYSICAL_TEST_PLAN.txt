@@ -1,0 +1,96 @@
+TargetHub Physical Test Plan (Simple)
+
+1) Start and login
+- Run: docker compose up --build
+- Open: http://<host>:5051/dashboard
+- Check API: http://<host>:5051/docs
+- Confirm GET / returns service status.
+
+2) Agent enrollment and heartbeat
+- Create enrollment token in Admin -> Agents.
+- Enroll Linux/Windows agent.
+- Verify agent shows online and resources are visible.
+- Stop agent service and confirm offline, then restart and confirm online.
+
+3) Target and capability setup
+- Create one test target with capabilities:
+  Serial, Power, SSH Terminal, Telnet Terminal, SFTP Files, FTP Files, Deploy, GDB Tunnel.
+- Map each capability to the right agent/resource/provider config.
+
+4) Reservation flow
+- As normal user: reserve target, extend, release.
+- As second user: try reserve during active booking and verify conflict.
+
+5) Policy checks
+- In Admin -> Settings -> Reservation policy set:
+  target_cooldown_minutes, blocked_weekdays, max_active_sessions_per_reservation=1.
+- Verify blocked weekday denies normal user.
+- Verify admin exemption works.
+- Verify cooldown blocks immediate re-book.
+- Verify second active session under same reservation is denied.
+
+6) Waitlist behavior
+- Hold reservation with User A.
+- Join waitlist with User B and User C.
+- Release target and verify auto-fulfillment.
+- Repeat to observe fairness behavior (same user should not dominate repeatedly).
+
+7) Serial in Web UI
+- Open serial session in UI.
+- Send/receive real board data.
+- Verify close/cleanup and transcript/log behavior.
+
+8) Power in Web UI
+- Run status first.
+- Run off/on/cycle/reset on test board only.
+- Verify physical board state matches UI response.
+
+9) SSH terminal in Web UI
+- Open browser SSH terminal.
+- Run commands, reconnect once, close.
+
+10) Telnet terminal in Web UI
+- Open browser Telnet terminal.
+- Run commands and close.
+
+11) SFTP files in Web UI
+- Open file session.
+- List directory.
+- Upload known file.
+- Download same file.
+- Verify checksum locally.
+
+12) FTP files in Web UI
+- Repeat SFTP checks using FTP endpoint.
+- Validate passive mode/network/firewall path in real environment.
+
+13) Deploy flow
+- Upload artifact in UI.
+- Start deploy from session.
+- Verify checksum and board behavior.
+
+14) Reports and exports
+- Open reports after usage activity.
+- Verify waitlist avg/median/p95 and status counts.
+- Export CSV and verify columns/data.
+
+15) System overview and issues
+- Verify counters in Admin -> Overview.
+- Check APIs:
+  /api/v1/system/overview
+  /api/v1/system/overview.csv
+  /api/v1/system/issues?severity=all|error|warning&offset=0&limit=100
+
+16) VS Code debug flow
+- Use VS Code extension with reservation.
+- Start debug tunnel/launch flow.
+- Confirm debug starts and teardown happens on stop.
+
+17) Restart and recovery
+- While sessions/transfers are active, restart backend and agent.
+- Verify recovery, cleanup, and consistent ownership/state.
+
+Done criteria
+- All critical flows pass on real hardware/protocol endpoints.
+- No orphaned sessions/transfers.
+- Errors are clear and actionable in UI/API.
