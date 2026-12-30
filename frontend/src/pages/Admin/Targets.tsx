@@ -63,7 +63,6 @@ type TargetForm = {
 const CAPABILITY_TYPES: { value: CapabilityType; label: string }[] = [
   { value: 'serial', label: 'Serial console' },
   { value: 'power', label: 'Power' },
-  { value: 'reset', label: 'Reset' },
   { value: 'deploy', label: 'Project update command' },
   { value: 'ssh', label: 'Browser SSH terminal' },
   { value: 'telnet', label: 'Browser Telnet terminal' },
@@ -72,6 +71,10 @@ const CAPABILITY_TYPES: { value: CapabilityType; label: string }[] = [
   { value: 'sftp', label: 'SFTP files' },
   { value: 'gdb', label: 'Cortex-Debug GDB' },
 ]
+const LEGACY_RESET_CAPABILITY: { value: CapabilityType; label: string } = {
+  value: 'reset',
+  label: 'Reset (legacy; use Power)',
+}
 
 export function capabilityGuidance(type: CapabilityType): string | null {
   if (type === 'tunnel') {
@@ -233,6 +236,9 @@ function CapabilityEditor({
   const text = (key: string) => String(row.config[key] ?? '')
   const [check, setCheck] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false })
   const canCheck = row.backend === 'dd'
+  const capabilityOptions = row.capability_type === 'reset'
+    ? [...CAPABILITY_TYPES, LEGACY_RESET_CAPABILITY]
+    : CAPABILITY_TYPES
 
   async function testConnection(): Promise<void> {
     setCheck({ busy: true })
@@ -257,7 +263,7 @@ function CapabilityEditor({
             const type = e.target.value as CapabilityType
             onChange({ capability_type: type, backend: BACKENDS[type][0], agent_id: null, resource_id: null })
           }}>
-          {CAPABILITY_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          {capabilityOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
         </select>
       </Field>
       {capabilityGuidance(row.capability_type) && (
