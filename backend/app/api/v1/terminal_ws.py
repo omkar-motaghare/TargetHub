@@ -24,7 +24,7 @@ from app.core.exceptions import ConflictResource, ResourceNotFound
 router = APIRouter(tags=["Sessions"])
 MAX_FRAME_BYTES = 65536
 RECONNECT_GRACE_SECONDS = 15.0
-TERMINAL_READ_WAIT_MS = 100
+TERMINAL_READ_WAIT_MS = 1
 
 
 def _dimensions(payload: dict[str, Any]) -> tuple[int, int]:
