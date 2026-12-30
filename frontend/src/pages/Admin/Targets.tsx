@@ -29,6 +29,7 @@ import { capabilityModeLabel, errorMessage, prettyTime, targetState } from '../.
 
 /** Where a capability executes. */
 type Backend = 'agent' | 'dd' | 'simulated' | 'custom'
+type CapabilityPickerValue = CapabilityType | 'browser_terminal'
 
 type EditableCapability = {
   id?: string
@@ -60,25 +61,24 @@ type TargetForm = {
   capabilities: EditableCapability[]
 }
 
-const CAPABILITY_TYPES: { value: CapabilityType; label: string }[] = [
+const CAPABILITY_TYPES: { value: CapabilityPickerValue; label: string }[] = [
   { value: 'serial', label: 'Serial console' },
   { value: 'power', label: 'Power' },
   { value: 'deploy', label: 'Project update command' },
-  { value: 'ssh', label: 'Browser SSH terminal' },
-  { value: 'telnet', label: 'Browser Telnet terminal' },
+  { value: 'browser_terminal', label: 'Browser SSH/Telnet terminal' },
   { value: 'tunnel', label: 'SSH / Telnet / HTTP / GDB raw tunnel' },
   { value: 'ftp', label: 'FTP files' },
   { value: 'sftp', label: 'SFTP files' },
   { value: 'gdb', label: 'Cortex-Debug GDB' },
 ]
-const LEGACY_RESET_CAPABILITY: { value: CapabilityType; label: string } = {
+const LEGACY_RESET_CAPABILITY: { value: CapabilityPickerValue; label: string } = {
   value: 'reset',
   label: 'Reset (legacy; use Power)',
 }
 
 export function capabilityGuidance(type: CapabilityType): string | null {
   if (type === 'tunnel') {
-    return 'Agent raw TCP forwarding for one fixed SSH, Telnet, HTTP or GDB service. Browser SSH/Telnet use separate capabilities.'
+    return 'Agent raw TCP forwarding for one fixed SSH, Telnet, HTTP or GDB service. Browser SSH/Telnet terminal capability maps to tunnel resources too.'
   }
   if (type === 'ftp' || type === 'sftp') {
     return `Agent-local ${type.toUpperCase()} file browser. Credentials exist only for one connection request.`
@@ -87,12 +87,17 @@ export function capabilityGuidance(type: CapabilityType): string | null {
     return 'Agent-local, reservation-bound raw GDB service. The browser does not expose its network endpoint.'
   }
   if (type === 'ssh' || type === 'telnet') {
-    return `Agent-local browser ${type.toUpperCase()} terminal. Map it to a tunnel resource with matching protocol and a fixed destination.`
+    return `Agent-local browser terminal. Choose ${type.toUpperCase()} protocol, then map it to a tunnel resource with matching protocol and fixed destination.`
   }
   if (type === 'deploy') {
     return 'The Agent downloads a checksum-verified artifact and runs a project-specific local command for FTP, flashing, kernel image copy or reboot.'
   }
   return null
+}
+
+function capabilityPickerValue(type: CapabilityType): CapabilityPickerValue {
+  if (type === 'ssh' || type === 'telnet') return 'browser_terminal'
+  return type
 }
 
 const BACKENDS: Record<CapabilityType, Backend[]> = {
@@ -239,6 +244,7 @@ function CapabilityEditor({
   const capabilityOptions = row.capability_type === 'reset'
     ? [...CAPABILITY_TYPES, LEGACY_RESET_CAPABILITY]
     : CAPABILITY_TYPES
+  const typeValue = capabilityPickerValue(row.capability_type)
 
   async function testConnection(): Promise<void> {
     setCheck({ busy: true })
@@ -258,14 +264,29 @@ function CapabilityEditor({
         <input className="input" value={row.name} placeholder="Console" onChange={(e) => onChange({ name: e.target.value })} />
       </Field>
       <Field label="Type">
-        <select className="select" value={row.capability_type}
+        <select className="select" value={typeValue}
           onChange={(e) => {
-            const type = e.target.value as CapabilityType
+            const picked = e.target.value as CapabilityPickerValue
+            const type = picked === 'browser_terminal'
+              ? (row.capability_type === 'telnet' ? 'telnet' : 'ssh')
+              : picked
             onChange({ capability_type: type, backend: BACKENDS[type][0], agent_id: null, resource_id: null })
           }}>
           {capabilityOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
         </select>
       </Field>
+      {(row.capability_type === 'ssh' || row.capability_type === 'telnet') && (
+        <Field label="Terminal protocol">
+          <select className="select" value={row.capability_type}
+            onChange={(e) => {
+              const type = e.target.value as 'ssh' | 'telnet'
+              onChange({ capability_type: type, backend: BACKENDS[type][0], agent_id: null, resource_id: null })
+            }}>
+            <option value="ssh">SSH</option>
+            <option value="telnet">Telnet</option>
+          </select>
+        </Field>
+      )}
       {capabilityGuidance(row.capability_type) && (
         <p className="muted wide">{capabilityGuidance(row.capability_type)}</p>
       )}

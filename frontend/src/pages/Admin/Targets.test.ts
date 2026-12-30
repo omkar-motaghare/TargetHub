@@ -38,7 +38,9 @@ describe('capabilityPayload', () => {
 describe('capabilityGuidance', () => {
   it('describes the session-bound Agent tunnel without legacy provider types', () => {
     expect(capabilityGuidance('tunnel')).toContain('Agent raw TCP forwarding')
-    expect(capabilityGuidance('ssh')).toContain('Agent-local browser SSH')
-    expect(capabilityGuidance('telnet')).toContain('Agent-local browser TELNET')
+    expect(capabilityGuidance('ssh')).toContain('Agent-local browser terminal')
+    expect(capabilityGuidance('ssh')).toContain('SSH protocol')
+    expect(capabilityGuidance('telnet')).toContain('Agent-local browser terminal')
+    expect(capabilityGuidance('telnet')).toContain('TELNET protocol')
   })
 })
