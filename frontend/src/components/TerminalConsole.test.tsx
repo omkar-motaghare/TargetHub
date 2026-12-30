@@ -84,11 +84,40 @@ describe('TerminalConsole', () => {
     expect(JSON.parse(socket.sent[1] as string)).toMatchObject({
       type: 'connect',
       protocol: 'ssh',
+      auth_mode: 'preauth',
       username: 'root',
       auth: { method: 'password', password: 'secret-password' },
     })
     expect(screen.queryByLabelText('Username')).toBeNull()
     expect(screen.queryByLabelText('Password')).toBeNull()
+  })
+
+  it('sends prompt auth mode and shows awaiting-login detail on ready', async () => {
+    render(<TerminalConsole sessionId="session-1" protocol="ssh" />)
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'root' } })
+    fireEvent.change(screen.getByLabelText('Login flow'), { target: { value: 'prompt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+
+    const socket = MockWebSocket.instances[0]
+    socket.onopen?.()
+    expect(JSON.parse(socket.sent[1] as string)).toMatchObject({
+      type: 'connect',
+      protocol: 'ssh',
+      auth_mode: 'prompt',
+      username: 'root',
+      auth: { method: 'prompt' },
+    })
+
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: 'ready',
+        protocol: 'ssh',
+        resumed: false,
+        awaiting_remote_login: true,
+      }),
+    } as MessageEvent)
+
+    expect(await screen.findByText(/waiting for target login prompt/i)).toBeInTheDocument()
   })
 
   it('clears credentials while the socket is still connecting', () => {

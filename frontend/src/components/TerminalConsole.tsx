@@ -7,6 +7,11 @@ import { getAuthToken, refreshAccessToken, terminalSocketUrl } from '../services
 
 type TerminalState = 'credentials' | 'connecting' | 'connected' | 'reconnecting' | 'ended' | 'error'
 type AuthMethod = 'password' | 'private_key'
+type SshAuthMode = 'preauth' | 'prompt'
+type ConnectAuth =
+  | { method: 'password'; password: string }
+  | { method: 'private_key'; private_key: string; passphrase?: string }
+  | { method: 'prompt' }
 const MAX_RECONNECTS = 6
 const CONNECT_TIMEOUT_MS = 15_000
 
@@ -21,8 +26,9 @@ type ConnectFrame = {
   protocol: 'ssh' | 'telnet'
   cols: number
   rows: number
+  auth_mode?: SshAuthMode
   username?: string
-  auth?: { method: AuthMethod; password?: string; private_key?: string; passphrase?: string }
+  auth?: ConnectAuth
 }
 
 export default function TerminalConsole({ sessionId, protocol, onEnded }: TerminalConsoleProps) {
@@ -40,6 +46,7 @@ export default function TerminalConsole({ sessionId, protocol, onEnded }: Termin
   const [detail, setDetail] = useState('')
   const [username, setUsername] = useState('')
   const [method, setMethod] = useState<AuthMethod>('password')
+  const [sshAuthMode, setSshAuthMode] = useState<SshAuthMode>('preauth')
   const [password, setPassword] = useState('')
   const [privateKey, setPrivateKey] = useState('')
   const [passphrase, setPassphrase] = useState('')
@@ -103,6 +110,7 @@ export default function TerminalConsole({ sessionId, protocol, onEnded }: Termin
         reason?: string
         resumable?: boolean
         host_key_sha256?: string
+        awaiting_remote_login?: boolean
       }
       try {
         message = JSON.parse(String(event.data))
@@ -118,7 +126,11 @@ export default function TerminalConsole({ sessionId, protocol, onEnded }: Termin
         attempts.current = 0
         refreshed.current = false
         setState('connected')
-        setDetail('')
+        if (protocol === 'ssh' && message.awaiting_remote_login) {
+          setDetail('Connected. Waiting for target login prompt; enter credentials in the terminal.')
+        } else {
+          setDetail('')
+        }
         setFingerprint(message.host_key_sha256 || null)
         term.current?.focus()
         ws.send(JSON.stringify({ type: 'resize', ...dimensions() }))
@@ -257,10 +269,15 @@ export default function TerminalConsole({ sessionId, protocol, onEnded }: Termin
       protocol,
       ...dimensions(),
       ...(protocol === 'ssh' ? {
+        auth_mode: sshAuthMode,
         username,
-        auth: method === 'password'
-          ? { method, password }
-          : { method, private_key: privateKey, ...(passphrase ? { passphrase } : {}) },
+        ...(sshAuthMode === 'prompt'
+          ? { auth: { method: 'prompt' as const } }
+          : {
+              auth: method === 'password'
+                ? { method, password }
+                : { method, private_key: privateKey, ...(passphrase ? { passphrase } : {}) },
+            }),
       } : {}),
     }
     clearCredentials()
@@ -314,13 +331,27 @@ export default function TerminalConsole({ sessionId, protocol, onEnded }: Termin
                 <input className="input" value={username} onChange={(event) => setUsername(event.target.value)} required />
               </label>
               <label>
+                Login flow
+                <select className="input" value={sshAuthMode} onChange={(event) => setSshAuthMode(event.target.value as SshAuthMode)}>
+                  <option value="preauth">Provide credentials before connect</option>
+                  <option value="prompt">Use target login prompt</option>
+                </select>
+              </label>
+              <label>
                 Authentication
-                <select className="input" value={method} onChange={(event) => setMethod(event.target.value as AuthMethod)}>
+                <select
+                  className="input"
+                  value={method}
+                  disabled={sshAuthMode === 'prompt'}
+                  onChange={(event) => setMethod(event.target.value as AuthMethod)}
+                >
                   <option value="password">Password</option>
                   <option value="private_key">Private key</option>
                 </select>
               </label>
-              {method === 'password' ? (
+              {sshAuthMode === 'prompt' ? (
+                <p className="muted small">TargetHub opens SSH with username only. The board prompts for password in-terminal.</p>
+              ) : method === 'password' ? (
                 <label>
                   Password
                   <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />

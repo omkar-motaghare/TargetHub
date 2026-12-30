@@ -341,6 +341,60 @@ def test_waitlist_entry_lookup_shows_fulfilment(tmp_path, monkeypatch):
         assert looked_up["status"] == "fulfilled" and looked_up["reservation_id"]
 
 
+def test_waitlist_overview_groups_by_target_with_queue_positions(tmp_path, monkeypatch):
+    with api_client(tmp_path, monkeypatch) as (client, _db):
+        admin = bootstrap(client)
+        alice, bob, cara = (
+            create_user(client, admin, "alice"),
+            create_user(client, admin, "bob"),
+            create_user(client, admin, "cara"),
+        )
+        board_a = _target(client, admin, "BOARD-A")
+        board_b = _target(client, admin, "BOARD-B")
+        held = reserve(client, alice, board_a["id"])
+        held_b = reserve(client, bob, board_b["id"])
+
+        first = client.post(
+            "/api/v1/waitlist",
+            json={"target_id": board_a["id"], "duration_minutes": 30},
+            headers=auth(bob),
+        )
+        second = client.post(
+            "/api/v1/waitlist",
+            json={"target_id": board_a["id"], "duration_minutes": 45},
+            headers=auth(cara),
+        )
+        third = client.post(
+            "/api/v1/waitlist",
+            json={"target_id": board_b["id"], "duration_minutes": 20},
+            headers=auth(cara),
+        )
+        assert first.status_code == 201 and second.status_code == 201 and third.status_code == 201
+
+        overview = client.get("/api/v1/waitlist/overview", headers=auth(bob))
+        assert overview.status_code == 200
+        rows = overview.json()
+        targets = {row["target_id"]: row for row in rows}
+        assert set(targets) == {board_a["id"], board_b["id"]}
+        board_a_row = targets[board_a["id"]]
+        board_b_row = targets[board_b["id"]]
+        assert board_a_row["target_name"] == "BOARD-A"
+        assert board_a_row["current_owner"] == "alice"
+        assert board_a_row["current_reservation_ends_at"] == held["ends_at"]
+        assert board_a_row["estimated_available_at"]
+        assert "approximate" in board_a_row["estimate_note"]
+        assert [entry["user_id"] for entry in board_a_row["queue"]] == ["bob", "cara"]
+        assert [entry["position"] for entry in board_a_row["queue"]] == [1, 2]
+        assert [entry["duration_minutes"] for entry in board_a_row["queue"]] == [30, 45]
+
+        assert board_b_row["target_name"] == "BOARD-B"
+        assert board_b_row["current_owner"] == "bob"
+        assert board_b_row["current_reservation_ends_at"] == held_b["ends_at"]
+        assert board_b_row["estimated_available_at"]
+        assert board_b_row["queue"][0]["user_id"] == "cara"
+        assert board_b_row["queue"][0]["position"] == 1
+
+
 def test_agent_liveness_transitions_are_announced_once(tmp_path, monkeypatch):
     from app.models.agent import Agent
     from app.services.notifier import Notifier

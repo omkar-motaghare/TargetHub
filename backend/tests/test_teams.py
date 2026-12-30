@@ -61,6 +61,44 @@ def test_waitlist_respects_team_restriction(tmp_path, monkeypatch):
         assert response.status_code == 409 and "locked" in response.text
 
 
+def test_waitlist_overview_hides_restricted_targets_for_non_members(tmp_path, monkeypatch):
+    with api_client(tmp_path, monkeypatch) as (client, _db):
+        admin = bootstrap(client)
+        alice = create_user(client, admin, "alice")
+        bob = create_user(client, admin, "bob")
+        secret = _target(client, admin, "SECRET")
+        open_board = _target(client, admin, "OPEN")
+        _team(client, admin, "locked", members=["alice"], target_ids=[secret["id"]])
+
+        assert _reserve(client, alice, secret["id"]).status_code == 201
+        assert _reserve(client, bob, open_board["id"]).status_code == 201
+        assert (
+            client.post(
+                "/api/v1/waitlist",
+                json={"target_id": secret["id"], "duration_minutes": 20},
+                headers=auth(alice),
+            ).status_code
+            == 201
+        )
+        assert (
+            client.post(
+                "/api/v1/waitlist",
+                json={"target_id": open_board["id"], "duration_minutes": 20},
+                headers=auth(bob),
+            ).status_code
+            == 201
+        )
+
+        bob_view = client.get("/api/v1/waitlist/overview", headers=auth(bob))
+        assert bob_view.status_code == 200
+        assert [row["target_id"] for row in bob_view.json()] == [open_board["id"]]
+
+        admin_view = client.get("/api/v1/waitlist/overview?all=true", headers=auth(admin))
+        assert admin_view.status_code == 200
+        ids = {row["target_id"] for row in admin_view.json()}
+        assert ids == {secret["id"], open_board["id"]}
+
+
 def test_team_management_is_admin_only_and_validated(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)

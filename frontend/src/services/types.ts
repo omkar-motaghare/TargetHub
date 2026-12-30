@@ -144,6 +144,26 @@ export type WaitlistEntry = {
   position: number
 }
 
+export type WaitlistOverviewQueueEntry = {
+  id: string
+  user_id: string
+  position: number
+  duration_minutes: number
+  status: string
+  queued_at: string
+}
+
+export type WaitlistOverviewTarget = {
+  target_id: string
+  target_name: string
+  target_status: string
+  current_owner: string | null
+  current_reservation_ends_at: string | null
+  estimated_available_at: string | null
+  estimate_note: string
+  queue: WaitlistOverviewQueueEntry[]
+}
+
 export type AppNotification = {
   id: string
   kind: string

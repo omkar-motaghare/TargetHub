@@ -70,10 +70,13 @@ class TelnetFixture:
 
 
 class SSHServerInterface(paramiko.ServerInterface):
-    def __init__(self, public_key):
+    def __init__(self, public_key, allow_none_auth: bool = False):
         self.public_key = public_key
+        self.allow_none_auth = allow_none_auth
         self.event = threading.Event()
         self.resize = None
+        self.prompt_mode = False
+        self.seen_password_lines: list[str] = []
 
     def check_auth_password(self, username, password):
         return (
@@ -88,6 +91,12 @@ class SSHServerInterface(paramiko.ServerInterface):
             if username == "key-user" and key.asbytes() == self.public_key.asbytes()
             else paramiko.AUTH_FAILED
         )
+
+    def check_auth_none(self, username):
+        if self.allow_none_auth and username == "root":
+            self.prompt_mode = True
+            return paramiko.AUTH_SUCCESSFUL
+        return paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind, chanid):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
@@ -110,13 +119,13 @@ class SSHServerInterface(paramiko.ServerInterface):
 
 
 class SSHFixture:
-    def __init__(self, public_key):
+    def __init__(self, public_key, *, allow_none_auth: bool = False):
         self.host_key = paramiko.RSAKey.generate(1024)
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(2)
         self.port = self.sock.getsockname()[1]
-        self.server = SSHServerInterface(public_key)
+        self.server = SSHServerInterface(public_key, allow_none_auth=allow_none_auth)
         self.transports = []
         threading.Thread(target=self._serve, daemon=True).start()
 
@@ -134,11 +143,23 @@ class SSHFixture:
                 channel = transport.accept(5)
                 if channel is None:
                     continue
-                channel.send(b"ssh-ready ")
+                if self.server.prompt_mode:
+                    channel.send(b"login password: ")
+                else:
+                    channel.send(b"ssh-ready ")
                 while True:
                     data = channel.recv(4096)
                     if not data:
                         break
+                    if self.server.prompt_mode:
+                        line = data.decode("utf-8", errors="replace").strip()
+                        self.server.seen_password_lines.append(line)
+                        if line == "terminal-password":
+                            channel.sendall(b"\r\nssh-ready ")
+                            self.server.prompt_mode = False
+                        else:
+                            channel.sendall(b"\r\nlogin failed\r\npassword: ")
+                        continue
                     channel.sendall(data.upper())
             except (OSError, EOFError):
                 transport.close()

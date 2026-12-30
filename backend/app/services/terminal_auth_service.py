@@ -63,8 +63,10 @@ class TerminalAuthService:
             expected = common | {"password"}
         elif method == "private_key":
             expected = common | {"private_key", "passphrase"}
+        elif method == "prompt":
+            expected = common
         else:
-            raise ConflictResource("SSH authentication method must be password or private_key")
+            raise ConflictResource("SSH authentication method must be password, private_key or prompt")
         if set(auth) != expected and not (
             method == "private_key" and set(auth) == common | {"private_key"}
         ):
@@ -85,6 +87,8 @@ class TerminalAuthService:
             ):
                 raise ConflictResource("SSH password must contain 1-4096 bytes")
             return {"username": username, "method": method, "password": secret}
+        if method == "prompt":
+            return {"username": username, "method": method}
         private_key = auth.get("private_key")
         passphrase = auth.get("passphrase", "")
         if (

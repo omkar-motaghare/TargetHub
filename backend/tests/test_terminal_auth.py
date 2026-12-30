@@ -80,3 +80,14 @@ def test_terminal_auth_rejects_unbounded_and_extra_fields():
         )
     with pytest.raises(Exception, match="does not accept"):
         TerminalAuthService.validate("telnet", {"password": "secret"})
+
+
+def test_terminal_auth_accepts_prompt_mode_with_username_only():
+    value = TerminalAuthService.validate(
+        "ssh",
+        {
+            "username": "root",
+            "method": "prompt",
+        },
+    )
+    assert value == {"username": "root", "method": "prompt"}

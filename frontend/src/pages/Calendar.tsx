@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react'
 
 import Toast from '../components/Toast'
-import { listTargets, reservationCalendar } from '../services/api'
+import { listTargets, reservationCalendar, waitlistOverview } from '../services/api'
 import { useAuth } from '../services/auth'
-import type { Reservation, Target } from '../services/types'
+import type { Reservation, Target, WaitlistOverviewTarget } from '../services/types'
 import { errorMessage, prettyTime } from '../utils/ui'
 
 const WINDOWS = [
@@ -17,7 +17,10 @@ export default function Calendar() {
   const [hours, setHours] = useState(24)
   const [targets, setTargets] = useState<Target[]>([])
   const [reservations, setReservations] = useState<Reservation[]>([])
+  const [waitlist, setWaitlist] = useState<WaitlistOverviewTarget[]>([])
   const [message, setMessage] = useState<string | null>(null)
+  const [waitlistLoading, setWaitlistLoading] = useState(false)
+  const [waitlistError, setWaitlistError] = useState<string | null>(null)
   const [now] = useState(() => Date.now())
 
   const start = useMemo(() => {
@@ -38,6 +41,15 @@ export default function Calendar() {
       })
       .catch((error) => setMessage(errorMessage(error)))
   }, [start, end])
+
+  useEffect(() => {
+    setWaitlistLoading(true)
+    setWaitlistError(null)
+    waitlistOverview()
+      .then(setWaitlist)
+      .catch((error) => setWaitlistError(errorMessage(error)))
+      .finally(() => setWaitlistLoading(false))
+  }, [])
 
   const ticks = useMemo(() => {
     const step = hours <= 24 ? 3 : hours <= 72 ? 12 : 24
@@ -103,6 +115,82 @@ export default function Calendar() {
         ))}
         {targets.length === 0 && <div className="muted">No targets.</div>}
       </div>
+
+      <section className="card" style={{ marginTop: '1rem' }}>
+        <div className="row-between" style={{ marginBottom: '0.5rem' }}>
+          <h3 style={{ margin: 0 }}>Queued demand</h3>
+          <button type="button" className="button ghost" onClick={() => {
+            setWaitlistLoading(true)
+            setWaitlistError(null)
+            waitlistOverview()
+              .then(setWaitlist)
+              .catch((error) => setWaitlistError(errorMessage(error)))
+              .finally(() => setWaitlistLoading(false))
+          }}>
+            Refresh
+          </button>
+        </div>
+        {waitlistLoading && <p className="muted">Loading waitlist queues…</p>}
+        {!waitlistLoading && waitlistError && (
+          <div>
+            <p className="muted">{waitlistError}</p>
+            <button type="button" className="button secondary" onClick={() => {
+              setWaitlistLoading(true)
+              setWaitlistError(null)
+              waitlistOverview()
+                .then(setWaitlist)
+                .catch((error) => setWaitlistError(errorMessage(error)))
+                .finally(() => setWaitlistLoading(false))
+            }}>
+              Retry
+            </button>
+          </div>
+        )}
+        {!waitlistLoading && !waitlistError && waitlist.length === 0 && (
+          <p className="muted">No users are currently waiting for targets.</p>
+        )}
+        {!waitlistLoading && !waitlistError && waitlist.length > 0 && (
+          <div className="list" aria-label="waitlist overview">
+            {waitlist.map((item) => (
+              <article key={item.target_id} className="list-item stacked" aria-label={`waitlist ${item.target_name}`}>
+                <div className="row-between">
+                  <div>
+                    <strong>{item.target_name}</strong>
+                    <div className="muted small">
+                      {item.current_owner
+                        ? `currently reserved by ${item.current_owner}${item.current_reservation_ends_at ? ` until ${prettyTime(item.current_reservation_ends_at)}` : ''}`
+                        : 'not currently reserved'}
+                    </div>
+                    <div className="muted small">
+                      approximate availability: {item.estimated_available_at ? prettyTime(item.estimated_available_at) : 'pending'}
+                      {` (${item.estimate_note})`}
+                    </div>
+                  </div>
+                  <span className="badge">{item.queue.length} waiting</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr><th>Pos</th><th>User</th><th>Duration</th><th>Queued</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                      {item.queue.map((entry) => (
+                        <tr key={entry.id}>
+                          <td>{entry.position}</td>
+                          <td>{entry.user_id}</td>
+                          <td>{entry.duration_minutes} min</td>
+                          <td>{prettyTime(entry.queued_at)}</td>
+                          <td>{entry.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   )
 }

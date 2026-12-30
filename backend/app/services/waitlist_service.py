@@ -217,3 +217,102 @@ class WaitlistService:
                 data={"target": name, "user_id": entry.user_id, "reservation_id": reservation.id},
             )
         return fulfilled
+
+    def calendar_overview(self, *, user_id: str, include_all_users: bool = False) -> list[dict]:
+        now = datetime.now(UTC)
+        waiting = list(
+            self.db.scalars(
+                select(WaitlistEntry)
+                .where(WaitlistEntry.status == "waiting")
+                .order_by(WaitlistEntry.target_id.asc(), WaitlistEntry.created_at.asc())
+            ).all()
+        )
+        if not waiting:
+            return []
+
+        target_ids = sorted({entry.target_id for entry in waiting if entry.target_id})
+        visible: dict[str, object] = {}
+        for target_id in target_ids:
+            target = self.targets.get(target_id)
+            if target is None:
+                continue
+            if include_all_users or self._can_view_target(target, user_id):
+                visible[target_id] = target
+        if not visible:
+            return []
+
+        reservations = ReservationRepository(self.db).active_by_target()
+        grouped: dict[str, list[WaitlistEntry]] = {}
+        for entry in waiting:
+            if entry.target_id in visible:
+                grouped.setdefault(entry.target_id, []).append(entry)
+
+        rows: list[dict] = []
+        for target_id in sorted(grouped):
+            target = visible[target_id]
+            queue = grouped[target_id]
+            active = sorted(
+                reservations.get(target_id, []),
+                key=lambda reservation: _as_utc(reservation.starts_at) or now,
+            )
+            current = next(
+                (
+                    reservation
+                    for reservation in active
+                    if (_as_utc(reservation.starts_at) or now) <= now < (_as_utc(reservation.ends_at) or now)
+                ),
+                None,
+            )
+            estimate, note = self._estimate_availability(now=now, target=target, current=current)
+            rows.append(
+                {
+                    "target_id": target_id,
+                    "target_name": target.name,
+                    "target_status": target.status,
+                    "current_owner": current.user_id if current is not None else None,
+                    "current_reservation_ends_at": _as_utc(current.ends_at) if current is not None else None,
+                    "estimated_available_at": estimate,
+                    "estimate_note": note,
+                    "queue": [
+                        {
+                            "id": entry.id,
+                            "user_id": entry.user_id,
+                            "position": index,
+                            "duration_minutes": entry.duration_minutes,
+                            "status": entry.status,
+                            "queued_at": _as_utc(entry.created_at),
+                        }
+                        for index, entry in enumerate(queue, start=1)
+                    ],
+                }
+            )
+        return rows
+
+    def _estimate_availability(self, *, now: datetime, target, current) -> tuple[datetime | None, str]:
+        if not target.enabled or target.status in {"maintenance", "retired"}:
+            return None, "pending: target is not currently reservable"
+        if current is None:
+            if self.policy.target_cooldown_minutes > 0:
+                last_end = ReservationRepository(self.db).last_used_at(target.id)
+                if last_end is not None:
+                    available = _as_utc(last_end) + timedelta(minutes=self.policy.target_cooldown_minutes)
+                    if available is not None and available > now:
+                        return available, "approximate: includes cooldown from last reservation"
+                return now, "approximate: next scheduler cycle after cooldown checks"
+            return now, "approximate: available now or on next scheduler cycle"
+        ends_at = _as_utc(current.ends_at)
+        if ends_at is None:
+            return None, "pending: reservation timing unavailable"
+        estimate = ends_at
+        if self.policy.target_cooldown_minutes > 0:
+            estimate = ends_at + timedelta(minutes=self.policy.target_cooldown_minutes)
+            return estimate, "approximate: includes current reservation end + cooldown"
+        return estimate, "approximate: based on current reservation end"
+
+    def _can_view_target(self, target, user_id: str) -> bool:
+        return user_id == "" or self._team_allowed(target.id, user_id)
+
+    def _team_allowed(self, target_id: str, user_id: str) -> bool:
+        from app.services.team_service import can_use_target
+
+        return can_use_target(self.db, target_id, user_id)

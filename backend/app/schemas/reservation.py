@@ -62,6 +62,26 @@ class WaitlistResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class WaitlistOverviewQueueEntry(BaseModel):
+    id: str
+    user_id: str
+    position: int
+    duration_minutes: int
+    status: str
+    queued_at: datetime
+
+
+class WaitlistOverviewTarget(BaseModel):
+    target_id: str
+    target_name: str
+    target_status: str
+    current_owner: str | None = None
+    current_reservation_ends_at: datetime | None = None
+    estimated_available_at: datetime | None = None
+    estimate_note: str
+    queue: list[WaitlistOverviewQueueEntry]
+
+
 class NotificationResponse(BaseModel):
     id: str
     kind: str

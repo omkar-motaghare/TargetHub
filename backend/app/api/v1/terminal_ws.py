@@ -97,13 +97,17 @@ def _validate_control_fields(control: dict[str, Any], protocol: str) -> None:
         if set(control) != {"type", "cols", "rows"}:
             raise ConflictResource("Resume frame contains unsupported fields")
         return
-    if kind != "connect" or set(control) != {
-        "type",
-        "protocol",
-        "cols",
-        "rows",
-        *(("username", "auth") if protocol == "ssh" else ()),
-    }:
+    if kind != "connect":
+        raise ConflictResource("Terminal connect frame contains unsupported fields")
+    if protocol == "ssh":
+        allowed = {
+            frozenset({"type", "protocol", "cols", "rows", "username", "auth"}),
+            frozenset({"type", "protocol", "cols", "rows", "username", "auth", "auth_mode"}),
+            frozenset({"type", "protocol", "cols", "rows", "username", "auth_mode"}),
+        }
+        if frozenset(control) not in allowed:
+            raise ConflictResource("Terminal connect frame contains unsupported fields")
+    elif set(control) != {"type", "protocol", "cols", "rows"}:
         raise ConflictResource("Terminal connect frame contains unsupported fields")
 
 
@@ -128,14 +132,14 @@ async def terminal(websocket: WebSocket, session_id: str) -> None:
         if user is None:
             await _close_socket(websocket, 4401, "Authentication failed")
             return
-        username = user.username
+        principal_username = user.username
         reader = build_gateway(reader_db)
         writer = build_gateway(writer_db)
         control: dict[str, Any] = {}
         terminal_auth: dict[str, Any] | None = None
         try:
             protocol = await run_in_threadpool(
-                reader.terminal_protocol_for, session_id, username
+                reader.terminal_protocol_for, session_id, principal_username
             )
             control = await _terminal_control(websocket)
             if control.get("type") == "connect" and control.get("protocol") != protocol:
@@ -146,19 +150,29 @@ async def terminal(websocket: WebSocket, session_id: str) -> None:
             cols, rows = _dimensions(control)
             resume = control.get("type") == "resume"
             terminal_auth = control.get("auth")
-            if isinstance(terminal_auth, dict):
-                terminal_auth = {"username": control.get("username"), **terminal_auth}
-            elif not resume and protocol == "ssh":
-                terminal_auth = control
+            auth_mode = str(control.get("auth_mode") or "preauth")
+            if not resume and protocol == "ssh":
+                if auth_mode not in {"preauth", "prompt"}:
+                    raise ConflictResource("SSH auth_mode is unsupported")
+                if auth_mode == "prompt":
+                    username = control.get("username")
+                    if not isinstance(username, str) or not username:
+                        raise ConflictResource("SSH username is required")
+                    terminal_auth = {"username": username, "method": "prompt"}
+                elif isinstance(terminal_auth, dict):
+                    terminal_auth = {"username": control.get("username"), **terminal_auth}
+                else:
+                    terminal_auth = control
             open_result = await writer._terminal_execute_async(
                 session_id,
-                username,
+                principal_username,
                 "open",
                 {
                     "transport": "terminal",
                     "cols": cols,
                     "rows": rows,
                     "resume": resume,
+                    "auth_mode": auth_mode if protocol == "ssh" and not resume else "preauth",
                 },
                 auth=None
                 if resume or protocol == "telnet"
@@ -188,6 +202,7 @@ async def terminal(websocket: WebSocket, session_id: str) -> None:
                 "protocol": protocol,
                 "host_key_sha256": ready_data.get("host_key_sha256"),
                 "resumed": bool(ready_data.get("resumed") or resume),
+                "awaiting_remote_login": bool(ready_data.get("awaiting_remote_login")),
             },
         )
         stop = asyncio.Event()
@@ -205,7 +220,7 @@ async def terminal(websocket: WebSocket, session_id: str) -> None:
         ) -> dict[str, Any]:
             return await guarded(
                 gateway._terminal_execute_async(
-                    session_id, username, operation, params
+                    session_id, principal_username, operation, params
                 )
             )
 
@@ -316,7 +331,7 @@ async def terminal(websocket: WebSocket, session_id: str) -> None:
                 await _queue_close_after_disconnect(
                     websocket,
                     session_id,
-                    username,
+                    principal_username,
                     connection_generation,
                 )
             with contextlib.suppress(BaseException):

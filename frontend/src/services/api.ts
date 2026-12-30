@@ -26,6 +26,7 @@ import type {
   UserInvitationPublic,
   UserProfile,
   WaitlistEntry,
+  WaitlistOverviewTarget,
   Webhook,
   PowerCheckResult,
   SystemOverview,
@@ -453,6 +454,8 @@ export const forceReleaseReservation = (reservationId: string) =>
 
 export const listWaitlist = (params: { target_id?: string } = {}) =>
   request<WaitlistEntry[]>(withQuery('/waitlist', params), {}, 'Failed to load the waitlist')
+export const waitlistOverview = (all = false) =>
+  request<WaitlistOverviewTarget[]>(withQuery('/waitlist/overview', { all: all || undefined }), {}, 'Failed to load the waitlist overview')
 export const joinWaitlist = (input: { target_id?: string; tag?: string; duration_minutes: number; note?: string | null }) =>
   request<WaitlistEntry>('/waitlist', json(input), 'Failed to join the waitlist')
 export const leaveWaitlist = (entryId: string) =>

@@ -65,24 +65,27 @@ class TelnetServer:
         self.sock.close()
 
 
-def _telnet_config(port: int) -> dict:
+def _resource_config(port: int, protocol: str) -> dict:
+    metadata = {
+        "host": "127.0.0.1",
+        "port": port,
+        "protocol": protocol,
+    }
+    if protocol == "ssh":
+        metadata["host_key_sha256"] = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     return {
         "resources": [
             {
                 "resource_key": "tunnel:console",
                 "resource_type": "tunnel",
                 "display_name": "Console",
-                "metadata": {
-                    "host": "127.0.0.1",
-                    "port": port,
-                    "protocol": "telnet",
-                },
+                "metadata": metadata,
             }
         ]
     }
 
 
-def _lab(client, router, port):
+def _lab(client, router, port, *, capability_type: str = "telnet", resource_protocol: str = "telnet"):
     admin = bootstrap(client)
     alice = create_user(client, admin, "alice-terminal")
     agent_id, credential = enroll_agent(client, admin)
@@ -98,7 +101,12 @@ def _lab(client, router, port):
                 "metadata": {
                     "host": "127.0.0.1",
                     "port": port,
-                    "protocol": "telnet",
+                    "protocol": resource_protocol,
+                    **(
+                        {"host_key_sha256": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+                        if resource_protocol == "ssh"
+                        else {}
+                    ),
                 },
             }
         ],
@@ -109,15 +117,15 @@ def _lab(client, router, port):
         "BOARD-TERMINAL",
         [
             {
-                "name": "Telnet",
-                "capability_type": "telnet",
+                "name": capability_type.upper(),
+                "capability_type": capability_type,
                 "agent_id": agent_id,
                 "resource_id": ids["tunnel:console"],
             }
         ],
     )
     reservation = reserve(client, alice, target["id"])
-    session = open_session(client, alice, reservation["id"], "telnet")
+    session = open_session(client, alice, reservation["id"], capability_type)
     return admin, alice, agent_id, credential, session, reservation, router
 
 
@@ -139,7 +147,7 @@ def test_terminal_websocket_authorizes_relays_binary_resizes_and_closes(
     tmp_path, monkeypatch, agent_module
 ):
     server = TelnetServer()
-    router = agent_module.OperationRouter(_telnet_config(server.port))
+    router = agent_module.OperationRouter(_resource_config(server.port, "telnet"))
     try:
         with api_client(tmp_path, monkeypatch) as (client, _db):
             _, alice, agent_id, credential, session, _, router = _lab(
@@ -180,7 +188,7 @@ def test_terminal_websocket_rejects_bad_token_and_other_owner(
     tmp_path, monkeypatch, agent_module
 ):
     server = TelnetServer()
-    router = agent_module.OperationRouter(_telnet_config(server.port))
+    router = agent_module.OperationRouter(_resource_config(server.port, "telnet"))
     try:
         with api_client(tmp_path, monkeypatch) as (client, _db):
             admin, _, _, _, session, _, _ = _lab(client, router, server.port)
@@ -214,7 +222,7 @@ def test_terminal_websocket_resumes_existing_channel_without_auth(
     tmp_path, monkeypatch, agent_module
 ):
     server = TelnetServer()
-    router = agent_module.OperationRouter(_telnet_config(server.port))
+    router = agent_module.OperationRouter(_resource_config(server.port, "telnet"))
     try:
         with api_client(tmp_path, monkeypatch) as (client, _db):
             _, alice, agent_id, credential, session, _, router = _lab(
@@ -263,7 +271,7 @@ def test_terminal_websocket_queues_fallback_when_explicit_close_fails(
     tmp_path, monkeypatch, agent_module
 ):
     server = TelnetServer()
-    router = agent_module.OperationRouter(_telnet_config(server.port))
+    router = agent_module.OperationRouter(_resource_config(server.port, "telnet"))
     original = ProviderGateway._terminal_execute_async
     close_calls = []
 
@@ -326,7 +334,7 @@ def test_terminal_session_cleanup_uses_explicit_terminal_transport(
     tmp_path, monkeypatch, agent_module
 ):
     server = TelnetServer()
-    router = agent_module.OperationRouter(_telnet_config(server.port))
+    router = agent_module.OperationRouter(_resource_config(server.port, "telnet"))
     try:
         with api_client(tmp_path, monkeypatch) as (client, db_factory):
             _, alice, _, _, session, _, _ = _lab(client, router, server.port)
@@ -356,7 +364,7 @@ def test_generic_execute_and_status_never_expose_terminal_bytes(
     tmp_path, monkeypatch, agent_module
 ):
     server = TelnetServer()
-    router = agent_module.OperationRouter(_telnet_config(server.port))
+    router = agent_module.OperationRouter(_resource_config(server.port, "telnet"))
     try:
         with api_client(tmp_path, monkeypatch) as (client, _db):
             _, alice, agent_id, credential, session, _, router = _lab(
@@ -403,6 +411,51 @@ def test_generic_execute_and_status_never_expose_terminal_bytes(
                         assert response.status_code == 200
                         assert response.headers["cache-control"] == "no-store"
                         assert response.json()["data"] == {}
+    finally:
+        router.terminal.close_all()
+        server.close()
+
+
+def test_terminal_websocket_ssh_prompt_mode_uses_username_without_presealed_password(
+    tmp_path, monkeypatch, agent_module
+):
+    server = TelnetServer()
+    router = agent_module.OperationRouter(_resource_config(server.port, "ssh"))
+    try:
+        with api_client(tmp_path, monkeypatch) as (client, _db):
+            _, alice, agent_id, credential, session, _, _ = _lab(
+                client,
+                router,
+                server.port,
+                capability_type="ssh",
+                resource_protocol="ssh",
+            )
+            with FakeAgent(client, agent_id, credential, router.execute) as fake:
+                with client.websocket_connect(
+                    f"/api/v1/sessions/{session['id']}/terminal/ws"
+                ) as ws:
+                    ws.send_text(json.dumps({"type": "auth", "token": alice}))
+                    ws.send_text(
+                        json.dumps(
+                            {
+                                "type": "connect",
+                                "protocol": "ssh",
+                                "cols": 100,
+                                "rows": 30,
+                                "auth_mode": "prompt",
+                                "username": "root",
+                                "auth": {"method": "prompt"},
+                            }
+                        )
+                    )
+                    closed = json.loads(ws.receive_text())
+                    assert closed["type"] == "closed"
+                    assert closed["reason"] in {"Terminal is unavailable", "Terminal setup failed"}
+
+                open_ops = [item for item in fake.seen if item["operation"] == "open"]
+                assert open_ops
+                assert open_ops[0]["params"]["auth_mode"] == "prompt"
+                assert "password" not in json.dumps(open_ops[0])
     finally:
         router.terminal.close_all()
         server.close()

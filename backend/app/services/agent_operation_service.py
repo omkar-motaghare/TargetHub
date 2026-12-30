@@ -167,6 +167,7 @@ class AgentOperationService:
         rows: int,
         generation: int,
         auth: dict[str, Any] | None,
+        auth_mode: str = "preauth",
     ) -> AgentOperation:
         if session.capability_type not in {"ssh", "telnet"}:
             raise ConflictResource("Terminal open requires an SSH or Telnet capability")
@@ -184,6 +185,8 @@ class AgentOperationService:
             "rows": rows,
             "generation": generation,
         }
+        if session.capability_type == "ssh":
+            params["auth_mode"] = auth_mode
         if envelope is not None:
             params["auth"] = envelope
         return self.submit_for_session(
@@ -271,6 +274,7 @@ class AgentOperationService:
                     rows=int((params or {}).get("rows", 24)),
                     generation=generation,
                     auth=auth,
+                    auth_mode=str((params or {}).get("auth_mode") or "preauth"),
                 )
                 if operation == "open" and not (params or {}).get("resume")
                 else self.submit_terminal_resume_for_session(
@@ -633,15 +637,21 @@ class AgentOperationService:
             }
             auth = params.get("auth")
             resume = bool(params.get("resume", False))
+            auth_mode = str(params.get("auth_mode") or "preauth")
             if set(params) not in (
                 {"transport", "protocol", "cols", "rows", "generation"},
                 {"transport", "protocol", "cols", "rows", "generation", "auth"},
                 {"transport", "protocol", "cols", "rows", "generation", "resume"},
+                {"transport", "protocol", "cols", "rows", "generation", "auth_mode"},
+                {"transport", "protocol", "cols", "rows", "generation", "auth", "auth_mode"},
             ):
                 raise ConflictResource("Terminal open has unsupported fields")
             if resume:
                 result["resume"] = True
             elif params["protocol"] == "ssh":
+                if auth_mode not in {"preauth", "prompt"}:
+                    raise ConflictResource("Terminal auth_mode must be preauth or prompt")
+                result["auth_mode"] = auth_mode
                 if (
                     not isinstance(auth, dict)
                     or set(auth) != {"v", "nonce_b64", "ciphertext_b64"}

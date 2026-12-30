@@ -92,10 +92,15 @@ are returned per search.
 
 ### Browser SSH and Telnet terminals
 
-Select the active SSH or Telnet capability from the reservation. For SSH, enter a username and either
-a password or PEM/OpenSSH private key plus optional passphrase. Values are cleared immediately and
-never stored. The Agent verifies its configured SHA-256 host-key pin; there is no
-trust-on-first-use override. Telnet login is entered in the target prompt.
+Select the active SSH or Telnet capability from the reservation. For SSH, first choose a **Login flow**:
+
+- **Provide credentials before connect** (existing flow): enter username and either a password or
+  PEM/OpenSSH private key plus optional passphrase.
+- **Use target login prompt**: TargetHub opens SSH with username only, then you type login/password
+  in the terminal prompt shown by the target.
+
+Credential values are cleared immediately and never stored. The Agent verifies its configured SHA-256
+host-key pin; there is no trust-on-first-use override. Telnet login is entered in the target prompt.
 
 The Agent must be the matching latest runtime. In **Admin → Agents**, the administrator first configures
 an SSH/Telnet resource with the private target host/port and, for SSH, its pinned fingerprint, then
@@ -167,6 +172,15 @@ admin and similar events. Your team may also receive them in Slack or Teams.
 ## Calendar
 
 **Calendar** shows everyone's bookings for the coming days, so you can plan a later reservation.
+
+Below the timeline, **Queued demand** shows visible waitlist pressure grouped by target:
+
+- queue order and requested durations,
+- who currently holds the target (if active),
+- an **approximate** next-available time.
+
+The ordering comes from the server queue and may change as reservations end, cooldown policy applies,
+or the scheduler processes entries.
 
 ## Account and API tokens
 

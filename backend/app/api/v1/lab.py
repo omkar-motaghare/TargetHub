@@ -15,7 +15,12 @@ from app.api.dependencies import (
 )
 from app.models.lab import WaitlistEntry
 from app.repositories.audit_repository import AuditRepository
-from app.schemas.reservation import NotificationResponse, WaitlistJoin, WaitlistResponse
+from app.schemas.reservation import (
+    NotificationResponse,
+    WaitlistJoin,
+    WaitlistOverviewTarget,
+    WaitlistResponse,
+)
 from app.services.audit_service import AuditService
 from app.services.lab_settings import WEBHOOK_EVENTS, LabSettings, ReservationPolicy, Webhook
 from app.services.notifier import Notifier, deliver
@@ -48,6 +53,19 @@ def list_waitlist(
     else:
         entries = service.list(user_id=user.username)
     return [_present(service, entry) for entry in entries]
+
+
+@router.get("/waitlist/overview", response_model=list[WaitlistOverviewTarget])
+def waitlist_overview(
+    db: DB,
+    include_all_users: bool = Query(default=False, alias="all"),
+    user=Depends(get_current_user),
+):
+    service = WaitlistService(db)
+    return service.calendar_overview(
+        user_id=user.username,
+        include_all_users=include_all_users and is_admin_user(user),
+    )
 
 
 @router.post("/waitlist", response_model=WaitlistResponse, status_code=201)

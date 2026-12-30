@@ -2280,9 +2280,11 @@ class SSHChannel(TerminalChannel):
         transport,
         channel,
         generation: int,
+        awaiting_remote_login: bool = False,
     ):
         self.transport = transport
         self.channel = channel
+        self.awaiting_remote_login = awaiting_remote_login
         super().__init__(resource_id, session_id, label, transport, generation)
 
     def _read_loop(self) -> None:
@@ -2613,7 +2615,13 @@ class TerminalRuntime:
                 return {
                     "success": True,
                     "message": "Terminal resumed",
-                    "data": {"resumed": True, "host_key_sha256": metadata.get("host_key_sha256")},
+                    "data": {
+                        "resumed": True,
+                        "host_key_sha256": metadata.get("host_key_sha256"),
+                        "awaiting_remote_login": bool(
+                            getattr(existing, "awaiting_remote_login", False)
+                        ),
+                    },
                 }
             if bool(params.get("resume")):
                 return {"success": False, "message": "Terminal session is no longer resumable"}
@@ -2650,7 +2658,13 @@ class TerminalRuntime:
             return {
                 "success": True,
                 "message": "Terminal opened",
-                "data": {"resumed": False, "host_key_sha256": metadata.get("host_key_sha256")},
+                "data": {
+                    "resumed": False,
+                    "host_key_sha256": metadata.get("host_key_sha256"),
+                    "awaiting_remote_login": bool(
+                        getattr(channel, "awaiting_remote_login", False)
+                    ),
+                },
             }
 
     def cancel_grace_close(self, resource_id: str) -> None:
@@ -2706,9 +2720,12 @@ class TerminalRuntime:
             ).rstrip(b"=").decode()
             if not hmac.compare_digest(actual, expected):
                 raise _HostKeyMismatch()
+            auth_mode = str(params.get("auth_mode") or "preauth")
             auth = _terminal_auth_body(config, payload)
             (payload.get("params") or {}).pop("auth", None)
-            username = str(auth["username"])
+            username = str(auth.get("username", ""))
+            if not username:
+                raise ValueError("invalid auth")
             if auth.get("method") == "password":
                 password = str(auth.pop("password"))
                 auth.clear()
@@ -2724,6 +2741,8 @@ class TerminalRuntime:
                 private_key = ""
                 passphrase = ""
                 transport.auth_publickey(username, key)
+            elif auth.get("method") == "prompt" and auth_mode == "prompt":
+                transport.auth_none(username)
             else:
                 raise ValueError("invalid auth")
             channel = transport.open_session(timeout=TERMINAL_CONNECT_TIMEOUT)
@@ -2739,6 +2758,7 @@ class TerminalRuntime:
                 transport,
                 channel,
                 int(params["generation"]),
+                awaiting_remote_login=bool(auth.get("method") == "prompt"),
             )
         except BaseException:
             transport.close()
