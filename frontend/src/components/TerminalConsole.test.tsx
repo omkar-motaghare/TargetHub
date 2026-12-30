@@ -193,6 +193,26 @@ describe('TerminalConsole', () => {
     unmount()
   })
 
+  it('switches SSH login flow back to preauth when prompt mode is not supported', async () => {
+    render(<TerminalConsole sessionId="session-1" protocol="ssh" />)
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'root' } })
+    fireEvent.change(screen.getByLabelText('Login flow'), { target: { value: 'prompt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+
+    const socket = MockWebSocket.instances[0]
+    socket.onopen?.()
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: 'closed',
+        reason: 'Target does not allow SSH prompt login; use pre-auth password or key',
+        resumable: false,
+      }),
+    } as MessageEvent)
+
+    expect(await screen.findByLabelText('Login flow')).toHaveValue('preauth')
+    expect(screen.getByLabelText('Username')).toHaveValue('')
+  })
+
   it('reports an established terminal close as ended instead of restoring credentials', async () => {
     const onEnded = vi.fn()
     render(

@@ -448,11 +448,11 @@ class ProviderGateway:
                     },
                 )
             return result
-        except ConflictResource as exc:
+        except ConflictResource:
             await run_in_threadpool(
                 self._record, session, user_id, operation, False, "Terminal operation failed"
             )
-            raise ConflictResource("Terminal operation failed") from exc
+            raise
 
     def terminal_protocol_for(self, session_id: str, user_id: str) -> str:
         session = self._get_active_session(session_id, user_id)

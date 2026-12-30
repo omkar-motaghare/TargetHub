@@ -38,12 +38,13 @@ def _dimensions(payload: dict[str, Any]) -> tuple[int, int]:
     return cols, rows
 
 
-def _safe_failure(code: int = 4409) -> tuple[int, str]:
+def _safe_failure(code: int = 4409, detail: str | None = None) -> tuple[int, str]:
     if code == 4401:
         return 4401, "Authentication failed"
     if code == 4403:
         return 4403, "Session belongs to another user"
-    return 4409, "Terminal is unavailable"
+    message = str(detail or "").strip() or "Terminal is unavailable"
+    return 4409, message
 
 
 async def _close_socket(websocket: WebSocket, code: int, message: str) -> None:
@@ -181,7 +182,7 @@ async def terminal(websocket: WebSocket, session_id: str) -> None:
         except (ConflictResource, ResourceNotFound) as exc:
             text = str(exc)
             code = 4403 if "owner" in text.lower() or "another user" in text.lower() else 4409
-            close_code, message = _safe_failure(code)
+            close_code, message = _safe_failure(code, text)
             await _close_socket(websocket, close_code, message)
             return
         except (TimeoutError, json.JSONDecodeError, WebSocketDisconnect, RuntimeError, ValueError):

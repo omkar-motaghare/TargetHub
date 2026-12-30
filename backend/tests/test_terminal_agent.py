@@ -727,3 +727,55 @@ def test_ssh_runtime_password_key_auth_resize_and_pin(agent_module):
         }
     )
     assert wrong_router.execute(payload)["message"] == "SSH host key mismatch"
+
+
+def test_ssh_prompt_mode_reports_targets_without_auth_none_support(agent_module):
+    client_key = paramiko.RSAKey.generate(1024)
+    fixture = SSHFixture(client_key, allow_none_auth=False)
+    config = {
+        "agent_id": "agent-ssh",
+        "config_signing_key": derive_config_signing_key("agent-ssh"),
+    }
+    router = agent_module.OperationRouter(
+        config
+        | {
+            "resources": [
+                {
+                    "resource_key": "tunnel:console",
+                    "resource_type": "tunnel",
+                    "display_name": "SSH",
+                    "metadata": {
+                        "host": "127.0.0.1",
+                        "port": fixture.port,
+                        "protocol": "ssh",
+                        "host_key_sha256": fixture.fingerprint,
+                    },
+                }
+            ]
+        }
+    )
+    try:
+        envelope = TerminalAuthService.seal(
+            agent_id="agent-ssh",
+            session_id="session-1",
+            resource_id="resource-1",
+            protocol="ssh",
+            auth={"username": "root", "method": "prompt"},
+        )
+        payload = _op(
+            "open",
+            protocol="ssh",
+            cols=80,
+            rows=24,
+            auth_mode="prompt",
+        )
+        payload["params"]["auth"] = envelope
+        result = router.execute(payload)
+        assert result["success"] is False
+        assert (
+            result["message"]
+            == "Target does not allow SSH prompt login; use pre-auth password or key"
+        )
+    finally:
+        router.terminal.close_all()
+        fixture.close()

@@ -450,7 +450,11 @@ def test_terminal_websocket_ssh_prompt_mode_uses_username_without_presealed_pass
                     )
                     closed = json.loads(ws.receive_text())
                     assert closed["type"] == "closed"
-                    assert closed["reason"] in {"Terminal is unavailable", "Terminal setup failed"}
+                    assert closed["reason"] in {
+                        "Terminal connection failed",
+                        "Target does not allow SSH prompt login; use pre-auth password or key",
+                        "Terminal setup failed",
+                    }
 
                 open_ops = [item for item in fake.seen if item["operation"] == "open"]
                 assert open_ops

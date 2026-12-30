@@ -159,8 +159,12 @@ export default function TerminalConsole({ sessionId, protocol, onEnded }: Termin
         }
         clearCredentials()
         if (!wasReady) {
+          const reason = message.reason || 'Terminal was not established'
+          if (reason.includes('Target does not allow SSH prompt login')) {
+            setSshAuthMode('preauth')
+          }
           restoreCredentialForm(
-            `${message.reason || 'Terminal was not established'}. Re-enter credentials.`,
+            `${reason}. Re-enter credentials.`,
           )
           return
         }

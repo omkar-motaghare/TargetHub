@@ -2648,6 +2648,8 @@ class TerminalRuntime:
                     message = "Agent terminal support not installed; upgrade Agent"
                 elif isinstance(exc, _HostKeyMismatch):
                     message = "SSH host key mismatch"
+                elif isinstance(exc, _PromptLoginUnsupported):
+                    message = "Target does not allow SSH prompt login; use pre-auth password or key"
                 elif isinstance(exc, _SSH_AUTH_ERRORS):
                     message = "SSH authentication failed"
                 else:
@@ -2742,7 +2744,13 @@ class TerminalRuntime:
                 passphrase = ""
                 transport.auth_publickey(username, key)
             elif auth.get("method") == "prompt" and auth_mode == "prompt":
-                transport.auth_none(username)
+                try:
+                    transport.auth_none(username)
+                except Exception as exc:  # noqa: BLE001
+                    bad_auth_type = getattr(_paramiko, "BadAuthenticationType", None)
+                    if bad_auth_type is not None and isinstance(exc, bad_auth_type):
+                        raise _PromptLoginUnsupported() from exc
+                    raise
             else:
                 raise ValueError("invalid auth")
             channel = transport.open_session(timeout=TERMINAL_CONNECT_TIMEOUT)
@@ -2791,6 +2799,10 @@ class _HostKeyMismatch(Exception):
 
 
 class _TerminalSupportMissing(Exception):
+    pass
+
+
+class _PromptLoginUnsupported(Exception):
     pass
 
 
