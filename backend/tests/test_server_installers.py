@@ -61,6 +61,12 @@ def read_env(repo: Path) -> dict[str, str]:
     return values
 
 
+def test_docker_image_precreates_writable_file_transfer_volume():
+    dockerfile = (REPO / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    assert "mkdir -p /data/artifacts /data/file-transfers /app/app/logs" in dockerfile
+    assert "chown -R targethub:targethub /data /app/app/logs" in dockerfile
+
+
 def run_sh(repo, env, *args):
     return subprocess.run(["bash", str(repo / "scripts" / "install.sh"), *args], cwd=repo, env=env,
                           capture_output=True, text=True, timeout=60)
