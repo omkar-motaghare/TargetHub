@@ -179,6 +179,9 @@ def test_terminal_websocket_authorizes_relays_binary_resizes_and_closes(
                     assert closed["type"] == "closed"
                 assert all("hello" not in str(item) for item in fake.seen if item["operation"] == "open")
                 assert any(item["operation"] == "resize" for item in fake.seen)
+                read_ops = [item for item in fake.seen if item["operation"] == "read"]
+                assert read_ops
+                assert all(item["params"].get("wait_ms") == 250 for item in read_ops)
     finally:
         router.terminal.close_all()
         server.close()

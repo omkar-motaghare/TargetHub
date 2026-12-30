@@ -15,7 +15,6 @@ from app.api.dependencies import resolve_principal
 from app.api.v1.serial_ws import (
     AUTH_TIMEOUT_SECONDS,
     READ_SIZE,
-    READ_WAIT_MS,
     _db_session,
     _drain,
     _send,
@@ -25,6 +24,7 @@ from app.core.exceptions import ConflictResource, ResourceNotFound
 router = APIRouter(tags=["Sessions"])
 MAX_FRAME_BYTES = 65536
 RECONNECT_GRACE_SECONDS = 15.0
+TERMINAL_READ_WAIT_MS = 250
 
 
 def _dimensions(payload: dict[str, Any]) -> tuple[int, int]:
@@ -235,7 +235,7 @@ async def terminal(websocket: WebSocket, session_id: str) -> None:
                             "transport": "terminal",
                             "generation": connection_generation,
                             "size": READ_SIZE,
-                            "wait_ms": READ_WAIT_MS,
+                            "wait_ms": TERMINAL_READ_WAIT_MS,
                         },
                     )
                 except (ConflictResource, ResourceNotFound):
