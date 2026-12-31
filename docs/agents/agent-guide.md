@@ -106,13 +106,20 @@ See [Raspberry Pi](raspberry-pi.md) and [manual verification](../MANUAL_VERIFICA
 
 ## Central managed configuration
 
-TargetHub can publish immutable desired revisions for direct TCP, SSH and Telnet tunnels and approved
-tunnel/file-transfer profile IDs. Central revisions never contain commands or secrets, and never replace the local
-`resources`, `credentials`, `allowed_profiles` or other trust-bearing config keys. The Hub stores the
-desired object separately as `managed_config`.
+TargetHub can publish immutable desired revisions for direct tunnels and file-transfer endpoints, or
+for approved tunnel/file-transfer profile IDs. Central revisions never contain commands or secrets,
+and never replace the local `resources`, `credentials`, `allowed_profiles` or other trust-bearing
+config keys. The Hub stores the desired object separately as `managed_config`.
 
-Direct destinations on private IP ranges can be managed from the Admin UI without a manual JSON edit.
-An optional `managed_tunnel_destinations` list can further restrict the Agent to exact destinations:
+Direct tunnel and file-transfer destinations on private IP ranges can be managed from the Admin UI
+without a manual JSON edit. The file-transfer editor asks for the endpoint host, port and root;
+SFTP additionally requires a pinned SSH host-key fingerprint, while FTP requires its passive-port
+range. Login credentials are entered by the user when a file-transfer session opens.
+
+An optional `managed_tunnel_destinations` list can further restrict direct tunnels to exact
+destinations, while `managed_file_destinations` can exact-match approved FTP/SFTP metadata. Local
+profiles remain available under Advanced settings for installations that prefer the destination to
+remain entirely on the Agent:
 
 ```json
 {

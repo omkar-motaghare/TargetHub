@@ -101,8 +101,8 @@ describe('Admin Agents managed configuration', () => {
     render(<AdminAgents />)
     await screen.findByText('Desired version 0')
     fireEvent.click(screen.getByRole('button', { name: 'Add managed resource' }))
-    fireEvent.change(screen.getByLabelText('Resource key'), { target: { value: 'tunnel:board-ssh' } })
-    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Board SSH' } })
+    expect(screen.getByLabelText('Technical resource ID')).toHaveAttribute('readonly')
+    fireEvent.change(screen.getByLabelText('Resource name'), { target: { value: 'Board SSH' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: '192.168.50.21' } })
 
     expect(screen.queryByRole('option', { name: /serial|power|deploy/i })).not.toBeInTheDocument()
@@ -118,34 +118,33 @@ describe('Admin Agents managed configuration', () => {
     expect(JSON.stringify(published)).not.toMatch(/command|secret/i)
   })
 
-  it('keeps managed resource inputs focused while typing resource keys', async () => {
+  it('keeps managed resource inputs focused while typing resource names', async () => {
     render(<AdminAgents />)
     await screen.findByText('Desired version 0')
     fireEvent.click(screen.getByRole('button', { name: 'Add managed resource' }))
-    const input = screen.getByLabelText('Resource key')
+    const input = screen.getByLabelText('Resource name')
     input.focus()
-    fireEvent.change(input, { target: { value: 'tunnel:board' } })
+    fireEvent.change(input, { target: { value: 'Board SSH' } })
 
-    expect(screen.getByLabelText('Resource key')).toBe(input)
+    expect(screen.getByLabelText('Resource name')).toBe(input)
     expect(input).toHaveFocus()
   })
 
-  it('uses one file transfer type with an FTP or SFTP protocol selector', async () => {
-    const profiles = [
-      { profile_id: 'board-sftp', resource_type: 'sftp' as const },
-    ]
-    vi.mocked(api.listAgents).mockResolvedValue([{ ...agent, profiles }])
-    vi.mocked(api.getAgentConfig).mockResolvedValue(state({ profiles }))
+  it('uses direct file transfer fields with an FTP or SFTP protocol selector', async () => {
     vi.mocked(api.publishAgentConfig).mockResolvedValue(state({
       desired_version: 1,
-      profiles,
       config: {
         schema_version: 1,
         resources: [{
-          resource_key: 'sftp:board-files',
+          resource_key: 'managed:test-resource',
           resource_type: 'sftp',
           display_name: 'Board files',
-          metadata: { profile_id: 'board-sftp' },
+          metadata: {
+            host: '192.168.2.220',
+            port: 22,
+            root: '/firmware',
+            host_key_sha256: `SHA256:${'A'.repeat(43)}`,
+          },
         }],
       },
     }))
@@ -157,18 +156,28 @@ describe('Admin Agents managed configuration', () => {
     expect(screen.getByRole('option', { name: 'File transfer' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'FTP files' })).not.toBeInTheDocument()
     expect(screen.getByLabelText('File transfer protocol')).toHaveValue('ftp')
+    expect(screen.getByLabelText('Passive port from')).toHaveValue(50000)
     fireEvent.change(screen.getByLabelText('File transfer protocol'), { target: { value: 'sftp' } })
-    fireEvent.change(screen.getByLabelText('Resource key'), { target: { value: 'sftp:board-files' } })
-    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Board files' } })
-    fireEvent.change(screen.getByLabelText('Local profile'), { target: { value: 'board-sftp' } })
+    fireEvent.change(screen.getByLabelText('Resource name'), { target: { value: 'Board files' } })
+    fireEvent.change(screen.getByLabelText('Host'), { target: { value: '192.168.2.220' } })
+    fireEvent.change(screen.getByLabelText('Root directory'), { target: { value: '/firmware' } })
+    fireEvent.change(screen.getByLabelText('SFTP host-key fingerprint'), {
+      target: { value: `SHA256:${'A'.repeat(43)}` },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Save version' }))
 
     await waitFor(() => expect(api.publishAgentConfig).toHaveBeenCalled())
     const published = vi.mocked(api.publishAgentConfig).mock.calls[0][2]
     expect(published.resources[0]).toMatchObject({
       resource_type: 'sftp',
-      metadata: { profile_id: 'board-sftp' },
+      metadata: {
+        host: '192.168.2.220',
+        port: 22,
+        root: '/firmware',
+        host_key_sha256: `SHA256:${'A'.repeat(43)}`,
+      },
     })
+    expect(published.resources[0].resource_key).toMatch(/^managed:/)
   })
 
   it('blocks an unavailable profile', async () => {

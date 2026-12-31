@@ -25,13 +25,49 @@ import type {
 import { copyText } from '../../utils/clipboard'
 import { errorMessage, prettyDate } from '../../utils/ui'
 
+function newTechnicalResourceId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return `managed:${Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')}`
+}
+
 function newDirectTunnel(index: number): AgentManagedResource {
   return {
-    resource_key: `tunnel:resource-${index + 1}`,
+    resource_key: newTechnicalResourceId(),
     resource_type: 'tunnel',
     display_name: `Managed tunnel ${index + 1}`,
     metadata: { host: '', port: 22, protocol: 'tcp' },
   }
+}
+
+function newFileMetadata(resourceType: 'ftp' | 'sftp'): Extract<
+  AgentManagedResource,
+  { resource_type: 'ftp' | 'sftp' }
+>['metadata'] {
+  return resourceType === 'ftp'
+    ? {
+        host: '',
+        port: 21,
+        passive_port_min: 50000,
+        passive_port_max: 50031,
+        root: '/',
+      }
+    : {
+        host: '',
+        port: 22,
+        root: '/',
+        host_key_sha256: '',
+      }
+}
+
+function validRemoteRoot(root: string): boolean {
+  return (
+    root.length <= 4096
+    && root.startsWith('/')
+    && !root.includes('\\')
+    && !root.includes('\0')
+    && (root === '/' || (!root.endsWith('/') && !root.includes('//')))
+    && !root.split('/').some((part) => part === '.' || part === '..')
+  )
 }
 
 function supportsManagedConfig(version: string | null | undefined): boolean {
@@ -94,14 +130,16 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
     const keys = new Set<string>()
     for (const resource of resources) {
       if (!resource.resource_key.trim() || !resource.display_name.trim()) {
-        return 'Resource keys and display names are required.'
+        return 'Resource name is required.'
       }
-      if (keys.has(resource.resource_key)) return 'Resource keys must be unique.'
+      if (keys.has(resource.resource_key)) return 'A technical resource ID must be unique.'
       keys.add(resource.resource_key)
-      if (
-        (resource.resource_type === 'tunnel' || resource.resource_type === 'ftp' || resource.resource_type === 'sftp')
-        && 'host' in resource.metadata
-      ) {
+      if ('profile_id' in resource.metadata) {
+        const profileId = resource.metadata.profile_id
+        if (!availableProfiles(resource.resource_type).some((profile) => profile.profile_id === profileId)) {
+          return `Approved profile "${profileId || '(none)'}" is not available on this Agent.`
+        }
+      } else if (resource.resource_type === 'tunnel') {
         if (
           !resource.metadata.host.trim()
           || !Number.isInteger(resource.metadata.port)
@@ -110,24 +148,45 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
         ) {
           return 'Direct tunnels require a host and port from 1 to 65535.'
         }
-        if (
-          resource.resource_type === 'sftp'
-          && !/^SHA256:[A-Za-z0-9+/_-]{43}=?$/.test(resource.metadata.host_key_sha256)
-        ) {
-          return 'SFTP resources require a SHA256:<base64> host-key fingerprint.'
-        }
-        if (
-          resource.resource_type === 'tunnel'
-          &&
-          resource.metadata.protocol === 'ssh'
-          && !/^SHA256:[A-Za-z0-9+/_-]{43}=?$/.test(resource.metadata.host_key_sha256)
-        ) {
+        if (resource.metadata.protocol === 'ssh'
+          && !/^SHA256:[A-Za-z0-9+/_-]{43}=?$/.test(resource.metadata.host_key_sha256)) {
           return 'SSH tunnels require a SHA256:<base64> host-key fingerprint.'
         }
-      } else {
-        const profileId = 'profile_id' in resource.metadata ? resource.metadata.profile_id : ''
-        if (!availableProfiles(resource.resource_type).some((profile) => profile.profile_id === profileId)) {
-          return `Profile "${profileId || '(none)'}" is not available on this Agent.`
+      } else if (resource.resource_type === 'ftp') {
+        if (
+          !resource.metadata.host.trim()
+          || !Number.isInteger(resource.metadata.port)
+          || resource.metadata.port < 1
+          || resource.metadata.port > 65535
+        ) {
+          return 'File-transfer endpoints require a host and port from 1 to 65535.'
+        }
+        if (
+          !Number.isInteger(resource.metadata.passive_port_min)
+          || !Number.isInteger(resource.metadata.passive_port_max)
+          || resource.metadata.passive_port_min < 1
+          || resource.metadata.passive_port_max > 65535
+          || resource.metadata.passive_port_min > resource.metadata.passive_port_max
+        ) {
+          return 'FTP passive-port ranges must run from 1 to 65535.'
+        }
+        if (!validRemoteRoot(resource.metadata.root)) {
+          return 'The FTP root must be an absolute path such as / or /firmware.'
+        }
+      } else if (resource.resource_type === 'sftp') {
+        if (
+          !resource.metadata.host.trim()
+          || !Number.isInteger(resource.metadata.port)
+          || resource.metadata.port < 1
+          || resource.metadata.port > 65535
+        ) {
+          return 'File-transfer endpoints require a host and port from 1 to 65535.'
+        }
+        if (!validRemoteRoot(resource.metadata.root)) {
+          return 'The SFTP root must be an absolute path such as / or /firmware.'
+        }
+        if (!/^SHA256:[A-Za-z0-9+/_-]{43}=?$/.test(resource.metadata.host_key_sha256)) {
+          return 'SFTP resources require a SHA256:<base64> host-key fingerprint.'
         }
       }
     }
@@ -198,6 +257,9 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
               const directMetadata = resource.resource_type === 'tunnel' && 'host' in resource.metadata
                 ? resource.metadata
                 : null
+              const fileMetadata = resource.resource_type !== 'tunnel' && 'host' in resource.metadata
+                ? resource.metadata
+                : null
               const profileMetadata = 'profile_id' in resource.metadata ? resource.metadata : null
               const profilesForType = availableProfiles(resource.resource_type)
               const resourceCategory = resource.resource_type === 'tunnel' ? 'tunnel' : 'file-transfer'
@@ -215,7 +277,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                           resource_type: type,
                           metadata: type === 'tunnel'
                             ? { host: '', port: 22, protocol: 'tcp' }
-                            : { profile_id: '' },
+                            : newFileMetadata(type),
                         } as Partial<AgentManagedResource>)
                       }}
                     >
@@ -224,35 +286,34 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                     </select>
                   </label>
                   {resource.resource_type !== 'tunnel' && (
-                    <label>
-                      File transfer protocol
-                      <select
-                        className="input"
-                        value={resource.resource_type}
-                        onChange={(event) =>
-                          updateResource(index, {
-                            resource_type: event.target.value as 'ftp' | 'sftp',
-                            metadata: { profile_id: '' },
-                          })
-                        }
-                      >
-                        <option value="ftp">FTP</option>
-                        <option value="sftp">SFTP</option>
-                      </select>
-                    </label>
+                    <>
+                      <label>
+                        File transfer protocol
+                        <select
+                          className="input"
+                          value={resource.resource_type}
+                          onChange={(event) => {
+                            const type = event.target.value as 'ftp' | 'sftp'
+                            updateResource(index, {
+                              resource_type: type,
+                              metadata: newFileMetadata(type),
+                            } as Partial<AgentManagedResource>)
+                          }}
+                        >
+                          <option value="ftp">FTP</option>
+                          <option value="sftp">SFTP</option>
+                        </select>
+                      </label>
+                      <p className="muted small">
+                        Configure the board endpoint here. Login credentials are entered by the user when the file session opens.
+                      </p>
+                    </>
                   )}
                   <label>
-                    Resource key
+                    Resource name
                     <input
                       className="input"
-                      value={resource.resource_key}
-                      onChange={(event) => updateResource(index, { resource_key: event.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Display name
-                    <input
-                      className="input"
+                      maxLength={255}
                       value={resource.display_name}
                       onChange={(event) => updateResource(index, { display_name: event.target.value })}
                     />
@@ -346,7 +407,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                         Browser SSH never trusts an unknown host key. Local profiles supply protocol and pin policy on the Agent.
                       </p>
                     </>
-                  ) : (
+                  ) : resource.resource_type === 'tunnel' ? (
                     <label>
                       Local profile
                       <select
@@ -360,6 +421,169 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                         ))}
                       </select>
                     </label>
+                  ) : fileMetadata ? (
+                    <>
+                      <p className="muted small">
+                        Use an address and port reachable from this Agent, not from the user's browser.
+                      </p>
+                      <label>
+                        Host
+                        <input
+                          className="input"
+                          maxLength={255}
+                          value={fileMetadata.host}
+                          onChange={(event) =>
+                            updateResource(index, {
+                              metadata: { ...fileMetadata, host: event.target.value },
+                            } as Partial<AgentManagedResource>)
+                          }
+                        />
+                      </label>
+                      <label>
+                        Port
+                        <input
+                          className="input"
+                          type="number"
+                          min={1}
+                          max={65535}
+                          value={fileMetadata.port}
+                          onChange={(event) =>
+                            updateResource(index, {
+                              metadata: { ...fileMetadata, port: Number(event.target.value) },
+                            } as Partial<AgentManagedResource>)
+                          }
+                        />
+                      </label>
+                      <label>
+                        Root directory
+                        <input
+                          className="input"
+                          maxLength={4096}
+                          value={fileMetadata.root}
+                          onChange={(event) =>
+                            updateResource(index, {
+                              metadata: { ...fileMetadata, root: event.target.value },
+                            } as Partial<AgentManagedResource>)
+                          }
+                        />
+                      </label>
+                      {resource.resource_type === 'ftp' && 'passive_port_min' in fileMetadata && (
+                        <>
+                          <p className="muted small">
+                            FTP requires passive mode and an explicitly enabled Agent opt-in for plaintext FTP.
+                          </p>
+                          <label>
+                            Passive port from
+                            <input
+                              className="input"
+                              type="number"
+                              min={1}
+                              max={65535}
+                              value={fileMetadata.passive_port_min}
+                              onChange={(event) =>
+                                updateResource(index, {
+                                  metadata: {
+                                    ...fileMetadata,
+                                    passive_port_min: Number(event.target.value),
+                                  },
+                                })
+                              }
+                            />
+                          </label>
+                          <label>
+                            Passive port to
+                            <input
+                              className="input"
+                              type="number"
+                              min={1}
+                              max={65535}
+                              value={fileMetadata.passive_port_max}
+                              onChange={(event) =>
+                                updateResource(index, {
+                                  metadata: {
+                                    ...fileMetadata,
+                                    passive_port_max: Number(event.target.value),
+                                  },
+                                })
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
+                      {resource.resource_type === 'sftp' && 'host_key_sha256' in fileMetadata && (
+                        <label>
+                          SFTP host-key fingerprint
+                          <input
+                            className="input mono"
+                            placeholder="SHA256:..."
+                            value={fileMetadata.host_key_sha256}
+                            onChange={(event) =>
+                              updateResource(index, {
+                                metadata: {
+                                  ...fileMetadata,
+                                  host_key_sha256: event.target.value.trim(),
+                                },
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+                    </>
+                  ) : null}
+                  <details className="agent-config-advanced" open={profileMetadata !== null}>
+                    <summary>Advanced details</summary>
+                    <label>
+                      Technical resource ID
+                      <input className="input mono" value={resource.resource_key} readOnly />
+                    </label>
+                    <p className="muted small">
+                      Generated by TargetHub and used internally. Keep it unchanged after mapping this resource to a target.
+                    </p>
+                    {resource.resource_type !== 'tunnel' && (
+                      <>
+                        <label>
+                          Connection source
+                          <select
+                            className="input"
+                            value={profileMetadata ? 'profile' : 'direct'}
+                            onChange={(event) =>
+                              updateResource(index, {
+                                metadata: event.target.value === 'profile'
+                                  ? { profile_id: '' }
+                                  : newFileMetadata(resource.resource_type),
+                              } as Partial<AgentManagedResource>)
+                            }
+                          >
+                            <option value="direct">Direct endpoint</option>
+                            <option value="profile">Agent-approved profile</option>
+                          </select>
+                        </label>
+                        {profileMetadata && (
+                          <label>
+                            Approved profile
+                            <select
+                              className="input"
+                              value={profileMetadata.profile_id}
+                              onChange={(event) =>
+                                updateResource(index, { metadata: { profile_id: event.target.value } })
+                              }
+                            >
+                              <option value="">Select an approved profile</option>
+                              {profilesForType.map((profile) => (
+                                <option key={profile.profile_id} value={profile.profile_id}>
+                                  {profile.profile_id}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </>
+                    )}
+                  </details>
+                  {resource.resource_type !== 'tunnel' && profileMetadata && (
+                    <p className="muted small">
+                      Connection details stay on the Agent and are resolved from the approved profile.
+                    </p>
                   )}
                   <button
                     className="button ghost"
