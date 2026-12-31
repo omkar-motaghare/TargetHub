@@ -30,7 +30,6 @@ import type {
   Webhook,
   PowerCheckResult,
   SystemOverview,
-  Artifact,
   HealthCheck,
   HealthCheckInput,
   HealthCheckResult,
@@ -375,19 +374,6 @@ export const getSystemOverview = () => request<SystemOverview>('/system/overview
 export const checkPower = (capability_type: string, provider_config: Record<string, unknown>) =>
   request<PowerCheckResult>('/system/power-check', json({ capability_type, provider_config }), 'Power check failed')
 
-// ---------------------------------------------------------------- artifacts
-
-export function uploadArtifact(file: File, description?: string): Promise<Artifact> {
-  const form = new FormData()
-  form.append('file', file)
-  if (description) form.append('description', description)
-  return request<Artifact>('/artifacts', { method: 'POST', body: form }, 'Failed to upload the firmware')
-}
-export const listArtifacts = (mine = false) =>
-  request<Artifact[]>(withQuery('/artifacts', { mine: mine || undefined }), {}, 'Failed to list artifacts')
-export const deleteArtifact = (id: string) =>
-  request<void>(`/artifacts/${id}`, { method: 'DELETE' }, 'Failed to delete the artifact')
-
 // ---------------------------------------------------------------- health checks (admin)
 
 /** The configured check for a target, or null when none exists yet. */
@@ -495,7 +481,7 @@ export const listSessionOperations = (sessionId: string) =>
 export const executeSessionOperation = (sessionId: string, operation: string, params: Record<string, unknown> = {}) =>
   request<ProviderResult>(`/sessions/${sessionId}/execute`, json({ operation, params }), `Failed to execute '${operation}'`)
 
-/** Queue a long-running Agent operation (deploy) and return immediately with its id. */
+/** Queue a long-running Agent operation and return immediately with its id. */
 export const submitSessionOperation = (sessionId: string, operation: string, params: Record<string, unknown> = {}) =>
   request<ProviderResult>(`/sessions/${sessionId}/execute?wait=false`, json({ operation, params }), `Failed to queue '${operation}'`)
 

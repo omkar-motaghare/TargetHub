@@ -9,8 +9,7 @@ Protocol (all HTTPS JSON, authenticated with the Agent credential):
   * heartbeat  - report hostname and discovered resources
   * poll       - long-poll the hub for the next operation
   * complete   - report an operation result
-Operations for different resources run concurrently; power and deploy
-operations on the same resource are serialized.
+Operations for different resources run concurrently.
 """
 
 from __future__ import annotations
@@ -100,8 +99,6 @@ MAX_SERIAL_READ_WAIT_SECONDS = 5.0
 SERIAL_BUFFER_BYTES = 1024 * 1024
 SERIAL_COALESCE_SECONDS = 0.03
 MAX_USB_DEVICES = 32
-MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
-DEFAULT_DEPLOY_TIMEOUT = 300
 DEFAULT_TUNNEL_START_TIMEOUT = 10.0
 MAX_TUNNEL_WRITE_BYTES = 65536
 MAX_TELNET_IAC_BUFFER_BYTES = 16384
@@ -125,7 +122,11 @@ SUPPORTED_BAUDRATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 2304
 
 
 def load_config(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    config = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(config, dict):
+        raise RuntimeError("Agent config must be a JSON object")
+    _migrate_legacy_deploy_state(config, path)
+    return config
 
 
 def _secure_path(path: Path) -> None:
@@ -313,6 +314,111 @@ def _load_managed_json(path: Path) -> dict | None:
     return value
 
 
+def _scrub_legacy_deploy_resources(config: dict) -> tuple[bool, dict[tuple[int, str], str]]:
+    changed = False
+    digest_rewrites: dict[tuple[int, str], str] = {}
+
+    resources = config.get("resources")
+    if isinstance(resources, list):
+        cleaned = [
+            item
+            for item in resources
+            if not (isinstance(item, dict) and item.get("resource_type") == "deploy")
+        ]
+        if len(cleaned) != len(resources):
+            config["resources"] = cleaned
+            changed = True
+
+    profiles = config.get("allowed_profiles")
+    if isinstance(profiles, dict):
+        cleaned_profiles = {
+            profile_id: profile
+            for profile_id, profile in profiles.items()
+            if not (isinstance(profile, dict) and profile.get("resource_type") == "deploy")
+        }
+        if len(cleaned_profiles) != len(profiles):
+            config["allowed_profiles"] = cleaned_profiles
+            changed = True
+
+    managed = config.get("managed_config")
+    if not isinstance(managed, dict):
+        return changed, digest_rewrites
+    resources = managed.get("resources")
+    if not isinstance(resources, list):
+        return changed, digest_rewrites
+    cleaned = [
+        item
+        for item in resources
+        if not (isinstance(item, dict) and item.get("resource_type") == "deploy")
+    ]
+    if len(cleaned) == len(resources):
+        return changed, digest_rewrites
+
+    old_digest = _config_digest(managed)
+    managed["resources"] = cleaned
+    new_digest = _config_digest(managed)
+    version = config.get("managed_applied_version")
+    if isinstance(version, int) and not isinstance(version, bool) and version > 0:
+        digest_rewrites[(version, old_digest)] = new_digest
+        if config.get("managed_applied_digest") == old_digest:
+            config["managed_applied_digest"] = new_digest
+    return True, digest_rewrites
+
+
+def _rewrite_legacy_digest(
+    state: dict,
+    version_key: str,
+    digest_key: str,
+    rewrites: dict[tuple[int, str], str],
+) -> bool:
+    version = state.get(version_key)
+    digest = state.get(digest_key)
+    if (
+        isinstance(version, int)
+        and not isinstance(version, bool)
+        and isinstance(digest, str)
+        and (version, digest) in rewrites
+    ):
+        state[digest_key] = rewrites[(version, digest)]
+        return True
+    return False
+
+
+def _migrate_legacy_deploy_state(config: dict, config_path: Path) -> None:
+    paths = _managed_paths(config_path)
+    changed, rewrites = _scrub_legacy_deploy_resources(config)
+    journal = _load_managed_json(paths["journal"])
+
+    if journal is not None:
+        for key in ("backup", "candidate"):
+            state = _load_managed_json(paths[key])
+            if state is None:
+                continue
+            state_changed, state_rewrites = _scrub_legacy_deploy_resources(state)
+            rewrites.update(state_rewrites)
+            if state_changed:
+                save_config(paths[key], state)
+
+    active = _load_managed_json(paths["active"])
+    if active is not None and _rewrite_legacy_digest(
+        active, "version", "digest", rewrites
+    ):
+        _write_secure_json(paths["active"], active)
+
+    if journal is not None:
+        journal_changed = _rewrite_legacy_digest(
+            journal, "old_version", "old_digest", rewrites
+        )
+        journal_changed |= _rewrite_legacy_digest(
+            journal, "new_version", "new_digest", rewrites
+        )
+        if journal_changed:
+            _write_secure_json(paths["journal"], journal)
+
+    if changed:
+        save_config(config_path, config)
+
+
 def _config_digest(config: dict) -> str:
     return hashlib.sha256(canonical_json(config)).hexdigest()
 
@@ -427,9 +533,6 @@ def validate_managed_config(value: object) -> dict:
                 metadata["host_key_sha256"] = _normalize_host_key(
                     metadata["host_key_sha256"]
                 )
-        elif resource_type == "deploy":
-            metadata = _strict_keys(metadata, {"profile_id"})
-            _validate_profile_id(metadata["profile_id"])
         else:
             raise ManagedConfigValidationError("Unsupported centrally managed resource type")
     return config
@@ -643,22 +746,7 @@ def resolve_managed_resources(config: dict, managed: dict | None = None) -> list
                 raise ManagedConfigValidationError(f"Profile is not locally approved: {profile_id}")
             if profile.get("resource_type") != resource["resource_type"]:
                 raise ManagedConfigValidationError(f"Profile type mismatch: {profile_id}")
-            if resource["resource_type"] == "deploy":
-                command = profile.get("command")
-                if (
-                    not isinstance(command, list)
-                    or not command
-                    or not all(isinstance(part, str) and part for part in command)
-                ):
-                    raise ManagedConfigValidationError(
-                        f"Deploy profile has no local command: {profile_id}"
-                    )
-                local_metadata = {
-                    item_key: copy.deepcopy(item_value)
-                    for item_key, item_value in profile.items()
-                    if item_key != "resource_type"
-                }
-            elif resource["resource_type"] == "tunnel":
+            if resource["resource_type"] == "tunnel":
                 port = profile.get("port")
                 host = profile.get("host")
                 if (
@@ -742,13 +830,6 @@ def summarize_profiles(config: dict) -> list[dict]:
         if not isinstance(profile, dict):
             continue
         resource_type = profile.get("resource_type")
-        deploy_command = profile.get("command")
-        usable_deploy = (
-            resource_type == "deploy"
-            and isinstance(deploy_command, list)
-            and bool(deploy_command)
-            and all(isinstance(item, str) and item for item in deploy_command)
-        )
         usable_tunnel = (
             resource_type == "tunnel"
             and isinstance(profile.get("host"), str)
@@ -771,7 +852,7 @@ def summarize_profiles(config: dict) -> list[dict]:
         except ManagedConfigValidationError:
             usable_ftp = False
             usable_sftp = False
-        if usable_tunnel or usable_deploy or usable_ftp or usable_sftp:
+        if usable_tunnel or usable_ftp or usable_sftp:
             summary.append({"profile_id": profile_id, "resource_type": resource_type})
     return summary[:256]
 
@@ -951,6 +1032,8 @@ def discover_resources(config: dict) -> list[dict]:
         resources.extend(discover_usb_devices(hostname))
 
     for item in config.get("resources", []):
+        if item.get("resource_type", "custom") == "deploy":
+            continue
         resources.append(
             {
                 "resource_key": item["resource_key"],
@@ -3262,82 +3345,6 @@ class PowerRuntime:
         return {"success": False, "message": f"Unsupported power operation '{operation}'"}
 
 
-# --------------------------------------------------------------------------- deploy
-
-
-class DeployRuntime:
-    """Download a checksummed artifact and hand it to an operator-configured command."""
-
-    def __init__(self) -> None:
-        self._last: dict = {}
-
-    @staticmethod
-    def _download(url: str, destination: Path, allow_http: bool) -> str:
-        scheme = urllib.parse.urlparse(url).scheme
-        if scheme != "https" and not (scheme == "http" and allow_http):
-            raise ValueError("Artifact URL must use https")
-        digest = hashlib.sha256()
-        size = 0
-        with urllib.request.urlopen(url, timeout=DEFAULT_REQUEST_TIMEOUT, context=_ssl_context) as response:
-            with destination.open("wb") as handle:
-                while True:
-                    chunk = response.read(65536)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > MAX_ARTIFACT_BYTES:
-                        raise ValueError("Artifact exceeds the maximum allowed size")
-                    digest.update(chunk)
-                    handle.write(chunk)
-        return digest.hexdigest()
-
-    def execute(self, operation: str, params: dict, metadata: dict) -> dict:
-        if operation == "status":
-            return {"success": True, "message": "Last deployment", "data": dict(self._last) or {"status": "none"}}
-        if operation != "deploy":
-            return {"success": False, "message": f"Unsupported deploy operation '{operation}'"}
-
-        command = metadata.get("command")
-        if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
-            return {"success": False, "message": "Deploy resource has no command configured on this Agent"}
-        executable = shutil.which(command[0])
-        if executable is None:
-            return {
-                "success": False,
-                "message": (
-                    f"Deploy command '{command[0]}' is not installed or executable on this Agent"
-                ),
-            }
-        command = [executable, *command[1:]]
-        url = str(params.get("url", ""))
-        expected = str(params.get("sha256", "")).lower()
-        timeout = max(5, min(int(metadata.get("timeout", DEFAULT_DEPLOY_TIMEOUT)), 3600))
-
-        with tempfile.TemporaryDirectory(prefix="targethub-deploy-") as workdir:
-            artifact = Path(workdir) / "artifact.bin"
-            try:
-                actual = self._download(url, artifact, bool(metadata.get("allow_http")))
-            except (OSError, ValueError, urllib.error.URLError) as exc:
-                return {"success": False, "message": f"Artifact download failed: {exc}"}
-            if actual != expected:
-                return {"success": False, "message": "Artifact sha256 mismatch; refusing to deploy"}
-            args = [part.replace("{artifact}", str(artifact)) for part in command]
-            try:
-                completed = subprocess.run(
-                    args, cwd=workdir, capture_output=True, text=True, timeout=timeout, check=False
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                return {"success": False, "message": f"Deploy command failed to run: {exc}"}
-
-        output = (completed.stdout + completed.stderr)[-2000:]
-        self._last = {"status": "ok" if completed.returncode == 0 else "failed", "sha256": actual}
-        return {
-            "success": completed.returncode == 0,
-            "message": "Deployment complete" if completed.returncode == 0 else f"Deploy command exited {completed.returncode}",
-            "data": {**self._last, "returncode": completed.returncode, "output": output},
-        }
-
-
 # --------------------------------------------------------------------------- dispatch
 
 
@@ -4164,7 +4171,6 @@ class OperationRouter:
         self.sftp = SftpRuntime(
             idle_timeout=float(config.get("file_transfer_idle_timeout", FILE_TRANSFER_IDLE_TIMEOUT))
         )
-        self.deploy = DeployRuntime()
         self._resource_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
@@ -4214,7 +4220,6 @@ class OperationRouter:
 
     def execute(self, payload: dict) -> dict:
         resource_type = str(payload.get("resource_type", ""))
-        operation = str(payload.get("operation", "")).strip().lower()
         params = payload.get("params") or {}
         if resource_type == "serial":
             return self.serial.execute(payload)
@@ -4241,13 +4246,6 @@ class OperationRouter:
             if transport != "raw":
                 return {"success": False, "message": f"Unsupported tunnel transport '{transport}'"}
             return self.tunnel.execute(payload, metadata)
-        if resource_type == "deploy":
-            resource_key = str(payload.get("resource_key", ""))
-            metadata = self._local_metadata(resource_key)
-            if metadata is None:
-                return {"success": False, "message": "Resource is not configured on this Agent"}
-            with self._lock_for(resource_key):
-                return self.deploy.execute(operation, params, metadata)
         return {"success": False, "message": f"Unsupported resource type '{resource_type}'"}
 
 

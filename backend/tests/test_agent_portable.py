@@ -5,13 +5,11 @@ No pty, termios or GPIO: these tests also run on the Windows CI runner.
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import json
 import sys
 import threading
-from functools import partial
-from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -25,21 +23,6 @@ def agent():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-class Quiet(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        return None
-
-
-@pytest.fixture
-def artifact_server(tmp_path):
-    (tmp_path / "fw.bin").write_bytes(b"firmware-v1")
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(tmp_path)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}/fw.bin", hashlib.sha256(b"firmware-v1").hexdigest()
-    server.shutdown()
-    server.server_close()
 
 
 def test_platform_is_supported(agent):
@@ -64,29 +47,12 @@ def test_unknown_serial_path_is_refused(agent):
     assert result["success"] is False
 
 
-def test_power_is_unsupported_and_deploy_needs_local_configuration(agent):
+def test_power_and_deploy_are_unsupported(agent):
     router = agent.OperationRouter({"resources": []})
     power = router.execute({"resource_key": "power:x", "resource_type": "power", "operation": "status"})
     assert power == {"success": False, "message": "Unsupported resource type 'power'"}
     deploy = router.execute({"resource_key": "deploy:x", "resource_type": "deploy", "operation": "status"})
-    assert deploy == {"success": False, "message": "Resource is not configured on this Agent"}
-
-
-def test_deploy_runs_configured_command_after_checksum(agent, artifact_server, tmp_path):
-    url, sha = artifact_server
-    target = tmp_path / "flashed.bin"
-    copy = f"import shutil,sys; shutil.copy(sys.argv[1], {str(target)!r})"
-    config = {"resources": [{"resource_key": "deploy:flash", "resource_type": "deploy",
-                             "metadata": {"command": [sys.executable, "-c", copy, "{artifact}"], "allow_http": True}}]}
-    router = agent.OperationRouter(config)
-    payload = {"resource_key": "deploy:flash", "resource_type": "deploy", "operation": "deploy"}
-
-    bad = router.execute({**payload, "params": {"url": url, "sha256": "0" * 64}})
-    assert bad["success"] is False and "mismatch" in bad["message"] and not target.exists()
-
-    ok = router.execute({**payload, "params": {"url": url, "sha256": sha}})
-    assert ok["success"], ok
-    assert target.read_bytes() == b"firmware-v1"
+    assert deploy == {"success": False, "message": "Unsupported resource type 'deploy'"}
 
 
 def test_config_round_trip(agent, tmp_path):

@@ -64,7 +64,6 @@ type TargetForm = {
 const CAPABILITY_TYPES: { value: CapabilityPickerValue; label: string }[] = [
   { value: 'serial', label: 'Serial console' },
   { value: 'power', label: 'Power' },
-  { value: 'deploy', label: 'Project update command' },
   { value: 'browser_terminal', label: 'Browser SSH/Telnet terminal' },
   { value: 'tunnel', label: 'SSH / Telnet / HTTP / GDB raw tunnel' },
   { value: 'ftp', label: 'FTP files' },
@@ -89,9 +88,6 @@ export function capabilityGuidance(type: CapabilityType): string | null {
   if (type === 'ssh' || type === 'telnet') {
     return `Agent-local browser terminal. Choose ${type.toUpperCase()} protocol, then map it to a tunnel resource with matching protocol and fixed destination.`
   }
-  if (type === 'deploy') {
-    return 'The Agent downloads a checksum-verified artifact and runs a project-specific local command for FTP, flashing, kernel image copy or reboot.'
-  }
   return null
 }
 
@@ -104,7 +100,6 @@ const BACKENDS: Record<CapabilityType, Backend[]> = {
   serial: ['agent', 'simulated'],
   power: ['dd', 'simulated'],
   reset: ['dd', 'simulated'],
-  deploy: ['agent', 'custom', 'simulated'],
   tunnel: ['agent'],
   jlink: ['custom', 'simulated'],
   network: ['custom', 'simulated'],
@@ -124,7 +119,6 @@ const BACKEND_LABELS: Record<Backend, string> = {
 
 const RESOURCE_TYPES: Record<string, string[]> = {
   serial: ['serial'],
-  deploy: ['deploy'],
   tunnel: ['tunnel'],
   ssh: ['tunnel'],
   telnet: ['tunnel'],
@@ -566,12 +560,11 @@ export default function AdminTargets() {
             <div className="toolbar">
               <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('serial')] }))}>+ Serial</button>
               <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('power')] }))}>+ Power</button>
-              <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('deploy')] }))}>+ Update</button>
               <button className="button ghost" type="button" onClick={() => setForm((current) => ({ ...current, capabilities: [...current.capabilities, newCapability('tunnel')] }))}>+ Tunnel</button>
             </div>
           </div>
           {form.capabilities.length === 0 && (
-            <p className="muted">No capabilities: users can still reserve the board (booking only). Add a serial console, DD power, project update or TCP tunnel.</p>
+            <p className="muted">No capabilities: users can still reserve the board (booking only). Add a serial console, DD power or TCP tunnel.</p>
           )}
           <div className="capability-grid">
             {form.capabilities.map((row, index) => (

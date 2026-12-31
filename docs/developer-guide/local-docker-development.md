@@ -15,7 +15,7 @@
 Key backend concepts:
 
 - **Reservation** (who owns a target, when) → **Session** (one capability of a reserved target) →
-  **operation** (power `on`, serial `read`, `deploy`, …) executed by a **provider**.
+  **operation** (power `on`, serial `read`, file `list`, …) executed by a **provider**.
 - Providers run on the server (DD, HTTP bridges) or are proxied to an **agent** through the
   `agent_operations` queue (`services/agent_operation_service.py`). Agents long-poll; claims are atomic
   conditional updates; in-process signals wake waiters immediately.

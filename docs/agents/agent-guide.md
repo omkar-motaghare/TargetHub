@@ -1,7 +1,7 @@
 # Agents: Linux, Raspberry Pi and Windows
 
 An agent runs near hardware or on a gateway that can reach an IP-only target. It connects outbound to
-TargetHub and executes only configured serial, deployment and tunnel operations for authorized sessions.
+TargetHub and executes only configured serial, tunnel and file-transfer operations for authorized sessions.
 The installer uses a protected virtual environment with `pyserial`, `cryptography` and `paramiko`.
 
 An agent is not required for reservation-only targets or server-side DD power.
@@ -13,7 +13,7 @@ An agent is not required for reservation-only targets or server-side DD power.
 | Config | `/etc/targethub-agent/<instance>.json` mode `0600` | `C:\ProgramData\TargetHub\agent\<instance>.json`, SYSTEM/Administrators |
 | Logs | `journalctl -u 'targethub-agent@*'` | `C:\ProgramData\TargetHub\agent\<instance>.log` |
 | Serial | `/dev/serial/by-id`, ttyUSB/ttyACM | COM ports |
-| Hardware actions | Deployment commands, tunnels | Deployment commands, tunnels |
+| Hardware actions | Tunnels and file transfer | Tunnels and file transfer |
 
 ## Enroll
 
@@ -40,9 +40,9 @@ The Windows agent installer:
 
 ## Resources
 
-Serial resources are discovered automatically. Deployment and tunnel resources must be declared in the
+Serial resources are discovered automatically. Tunnel and file-transfer resources must be declared in the
 protected local Agent configuration. This prevents a user or the Hub from selecting arbitrary devices,
-commands, hosts or ports.
+hosts or ports.
 
 Example:
 
@@ -50,7 +50,6 @@ Example:
 {
   "resources": [
     {"resource_key":"/dev/serial/by-id/usb-example","resource_type":"serial","display_name":"Board console","metadata":{"baudrate":115200}},
-    {"resource_key":"deploy:stm32","resource_type":"deploy","display_name":"STM32 ST-Link","metadata":{"command":["st-flash","--reset","write","{artifact}","0x08000000"],"timeout":300}},
     {"resource_key":"tunnel:bbb-ssh","resource_type":"tunnel","display_name":"BBB SSH","metadata":{"host":"192.168.50.21","port":22,"protocol":"ssh","host_key_sha256":"SHA256:<43-base64url-characters>"}},
     {"resource_key":"tunnel:bbb-telnet","resource_type":"tunnel","display_name":"BBB Telnet","metadata":{"host":"192.168.50.22","port":23,"protocol":"telnet"}},
     {"resource_key":"tunnel:stm32-gdb","resource_type":"tunnel","display_name":"STM32 OpenOCD","metadata":{"host":"127.0.0.1","port":3333,"command":["openocd","-f","interface/stlink.cfg","-f","target/stm32f4x.cfg"]}},
@@ -61,8 +60,7 @@ Example:
 ```
 
 Use stable `/dev/serial/by-id` paths on Linux. For Windows, use COM resources reported by the agent.
-Deployment commands are local allowlisted argument arrays; `{artifact}` is replaced only after checksum
-verification. Tunnel destinations and helper commands come only from the agent configuration.
+Tunnel destinations and helper commands come only from the Agent configuration.
 
 Browser `ssh` and `telnet` capabilities use a protocol-aware `tunnel` resource and terminate on the
 Agent. The generic `tunnel` capability continues to use raw `targethub tunnel` forwarding for CLI/GDB
@@ -108,8 +106,8 @@ See [Raspberry Pi](raspberry-pi.md) and [manual verification](../MANUAL_VERIFICA
 
 ## Central managed configuration
 
-TargetHub can publish immutable desired revisions for **direct TCP, SSH and Telnet tunnels** and **deploy/tunnel
-profile IDs**. Central revisions never contain commands or secrets, and never replace the local
+TargetHub can publish immutable desired revisions for direct TCP, SSH and Telnet tunnels and approved
+tunnel/file-transfer profile IDs. Central revisions never contain commands or secrets, and never replace the local
 `resources`, `credentials`, `allowed_profiles` or other trust-bearing config keys. The Hub stores the
 desired object separately as `managed_config`.
 
@@ -122,10 +120,6 @@ An optional `managed_tunnel_destinations` list can further restrict the Agent to
     {"host":"192.168.50.21","port":22,"protocol":"tcp"}
   ],
   "allowed_profiles": {
-    "flash-stm32": {
-      "resource_type":"deploy",
-      "command":["st-flash","write","{artifact}","0x08000000"]
-    },
     "gdb-local": {
       "resource_type":"tunnel",
       "host":"127.0.0.1",

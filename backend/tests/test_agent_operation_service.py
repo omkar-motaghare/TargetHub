@@ -442,21 +442,3 @@ def test_terminal_open_queues_only_sealed_credential_and_clears_params_on_comple
     )
     assert saved.params == {}
     assert repository.items[queued.id] is saved
-
-
-def test_deploy_requires_url_and_sha256():
-    session = FakeSession(id="s1", capability_type="deploy", agent_id="a1", resource_id="r1")
-    resource = FakeResource(id="r1", agent_id="a1", resource_key="deploy:flash", resource_type="deploy")
-    service, operation_repo = _service(session, resource, auto_complete=True)
-
-    for params in ({}, {"url": "ftp://x/fw", "sha256": "a" * 64}, {"url": "https://x/fw", "sha256": "xyz"}):
-        with pytest.raises(ConflictResource):
-            service.execute_for_session(session=session, user_id="user1", operation="deploy", params=params)
-
-    service.execute_for_session(
-        session=session,
-        user_id="user1",
-        operation="deploy",
-        params={"url": "https://x/fw", "sha256": "A" * 64},
-    )
-    assert next(iter(operation_repo.items.values())).params["sha256"] == "a" * 64

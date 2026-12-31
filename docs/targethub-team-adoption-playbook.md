@@ -47,7 +47,7 @@ TargetHub connects the reservation to real operations:
 - it dispatches the operation to the configured Agent;
 - it prevents competing TargetHub sessions from owning the same hardware;
 - it closes supported Agent-side sessions when the reservation or session ends;
-- it records supported audit, power, deployment and reservation events.
+- it records supported audit, power, file-transfer and reservation events.
 
 In short:
 
@@ -88,7 +88,6 @@ A capability is a feature a user can open after reserving a target:
 | SFTP/FTP Files — Browser | Future browser file transfer; not yet implemented |
 | Raw TCP Tunnel — Advanced | Generic local-port/stdin forwarding for external clients |
 | Debugger Tunnel — GDB/J-Link | GDB/OpenOCD/J-Link workflows through an Agent-controlled tunnel |
-| Deploy | Validated artifact deployment through an allowlisted Agent command |
 
 A capability is different from a resource:
 
@@ -450,7 +449,7 @@ No complete network rebuild is needed on day one. Hardening can be added rig by 
 ### “Why are we paying for reservation when direct access works?”
 
 > The reservation is not the main product. It is the authorization token attached to real serial,
-> SSH, power, deploy and debugger operations.
+> SSH, power, file-transfer and debugger operations.
 
 ### “Will TargetHub slow experts down?”
 

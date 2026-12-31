@@ -27,8 +27,8 @@ VS Code/Cortex-Debug workflow remain out of scope.
 ## Rollout and rollback
 
 Enable one rig at a time by publishing the matching capability. Disable first by removing that
-capability/resource mapping, then close active transfer sessions. Existing raw `tunnel`, serial,
-terminal and deploy behavior is unchanged; legacy `network`/`jlink` identifiers remain accepted.
+capability/resource mapping, then close active transfer sessions. Existing raw `tunnel`, serial and
+terminal behavior is unchanged; legacy `network`/`jlink` identifiers remain accepted.
 
 Rollback by restoring the matching database backup and spool volume with the previous Hub/Agent
 version. If keeping the additive schema, disable FTP/SFTP capabilities, cancel sessions and run the

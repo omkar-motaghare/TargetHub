@@ -63,7 +63,6 @@ export type CapabilityType =
   | 'jlink'
   | 'power'
   | 'reset'
-  | 'deploy'
   | 'tunnel'
 
 export type CapabilityHosting = 'agent' | 'server'
@@ -232,7 +231,7 @@ export type AgentResource = {
 
 export type AgentProfileSummary = {
   profile_id: string
-  resource_type: 'tunnel' | 'deploy' | 'ftp' | 'sftp'
+  resource_type: 'tunnel' | 'ftp' | 'sftp'
 }
 
 export type AgentManagedResource =
@@ -245,12 +244,6 @@ export type AgentManagedResource =
         | { host: string; port: number; protocol: 'ssh'; host_key_sha256: string }
         | { host: string; port: number; protocol: 'telnet' }
         | { profile_id: string }
-    }
-  | {
-      resource_key: string
-      resource_type: 'deploy'
-      display_name: string
-      metadata: { profile_id: string }
     }
   | {
       resource_key: string
@@ -471,17 +464,6 @@ export type PowerCheckResult = {
   success: boolean
   message: string
   data: Record<string, unknown> | null
-}
-
-export type Artifact = {
-  id: string
-  name: string
-  description: string | null
-  size_bytes: number
-  sha256: string
-  content_type: string | null
-  uploaded_by: string
-  created_at: string
 }
 
 export type HealthCheckInput = {

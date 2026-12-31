@@ -1,8 +1,8 @@
 # TargetHub for VS Code
 
 Command-palette access to a TargetHub server: reserve targets, control power and use a
-serial console in a VS Code terminal. It also manages waitlists, sessions, firmware
-artifacts and deployments, TCP tunnels, transcript search, teams and usage reports.
+serial console in a VS Code terminal. It also manages waitlists, sessions, TCP tunnels,
+file transfers, transcript search, teams and usage reports.
 
 | Command | What it does |
 | --- | --- |
@@ -14,10 +14,8 @@ artifacts and deployments, TCP tunnels, transcript search, teams and usage repor
 | `TargetHub: Manage Waitlist` | join, inspect or leave the waitlist |
 | `TargetHub: Close Session` | close one of your active sessions |
 | `TargetHub: Open/Stop Tunnel` | expose an active tunnel session on localhost |
-| `TargetHub: Manage Artifacts` | upload, list or delete firmware artifacts |
-| `TargetHub: Deploy Firmware` | deploy an artifact or URL to an active deploy session |
 | `TargetHub: Transfer Files (FTP/SFTP)` | open/list/upload/download/close reservation-bound file sessions |
-| `TargetHub: Start Cortex-Debug Session` | reserve + optional deploy + open gdb tunnel + launch Cortex-Debug |
+| `TargetHub: Start Cortex-Debug Session` | open a GDB tunnel and launch Cortex-Debug |
 | `TargetHub: Search Serial Transcripts` | find text in recorded serial output |
 | `TargetHub: Show Teams` | show the signed-in user's teams |
 | `TargetHub: Show Usage Report` | show a lab usage report (admin) |
@@ -32,11 +30,10 @@ manually entered personal tokens are forgotten locally.
 `TargetHub: Start Cortex-Debug Session` performs this flow:
 
 1. Select an active reservation.
-2. Optionally deploy firmware from an artifact or URL+SHA256.
-3. Open a `gdb` TargetHub session.
-4. Start a localhost tunnel to the Agent-side GDB endpoint.
-5. Create or update `.vscode/launch.json` with a Cortex-Debug external server configuration.
-6. Launch VS Code debugging and clean up tunnel/session when the debug session terminates.
+2. Open a `gdb` TargetHub session.
+3. Start a localhost tunnel to the Agent-side GDB endpoint.
+4. Create or update `.vscode/launch.json` with a Cortex-Debug external server configuration.
+5. Launch VS Code debugging and clean up tunnel/session when the debug session terminates.
 
 ## Develop
 

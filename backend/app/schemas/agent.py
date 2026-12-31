@@ -73,7 +73,7 @@ class AgentEnrollResponse(BaseModel):
 
 class AgentProfileSummary(BaseModel):
     profile_id: str = Field(min_length=1, max_length=128)
-    resource_type: Literal["tunnel", "deploy", "ftp", "sftp"]
+    resource_type: str = Field(min_length=1, max_length=64)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -168,23 +168,6 @@ class ManagedTunnelResource(BaseModel):
         return normalized
 
 
-class ManagedDeployResource(BaseModel):
-    resource_key: str = Field(min_length=1, max_length=255)
-    resource_type: Literal["deploy"]
-    display_name: str = Field(min_length=1, max_length=255)
-    metadata: ManagedProfileMetadata
-
-    model_config = ConfigDict(extra="forbid")
-
-    @field_validator("resource_key", "display_name")
-    @classmethod
-    def validate_non_blank(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("must not be blank")
-        return normalized
-
-
 def validate_transfer_root(value: str) -> str:
     if "\0" in value or "\\" in value or not value.startswith("/"):
         raise ValueError("must be an absolute POSIX root")
@@ -264,7 +247,7 @@ class ManagedSftpResource(BaseModel):
 
 
 ManagedAgentResource = Annotated[
-    ManagedTunnelResource | ManagedDeployResource | ManagedFtpResource | ManagedSftpResource,
+    ManagedTunnelResource | ManagedFtpResource | ManagedSftpResource,
     Field(discriminator="resource_type"),
 ]
 

@@ -5,8 +5,8 @@
 - **Server:** single source of truth for who may use which board and when. Every hardware operation is
   checked against an active, unexpired session owned by the caller.
 - **Agents** only make outbound connections and only act on hardware declared in their **local**
-  configuration. The server can ask an agent to open an allowed serial port, switch a configured relay or
-  run a configured deploy command for an owned session, and nothing else. There is no remote shell.
+  configuration. The server can ask an agent to open an allowed serial port or fixed network/file
+  destination for an owned session, and nothing else. There is no remote shell.
 - **Power-system secrets** (DD key, PDU tokens) live in the server environment and are referenced by
   variable name; inline keys are rejected and never returned by the API.
 

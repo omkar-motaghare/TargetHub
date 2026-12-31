@@ -9,7 +9,6 @@ from app.providers import plugins
 from app.providers.base import TargetProvider
 from app.providers.dd_power import DDPowerProvider, build_dd_config
 from app.providers.debugger import DebuggerProvider, build_debugger_provider_config
-from app.providers.deployment import DeploymentProvider, build_deployment_provider_config
 from app.providers.network import NetworkProvider, build_network_provider_config
 from app.providers.power import (
     PowerProvider,
@@ -29,13 +28,12 @@ CAPABILITY_PROVIDERS: dict[str, str] = {
     "network": "network",
     "gdb": "tunnel",
     "jlink": "debugger",
-    "deploy": "deploy",
     "tunnel": "tunnel",
 }
 
 
 # Families an Agent can execute natively (hardware attached to the Agent host).
-AGENT_FAMILIES = {"serial", "deploy", "tunnel", "terminal", "ftp", "sftp"}
+AGENT_FAMILIES = {"serial", "tunnel", "terminal", "ftp", "sftp"}
 POWER_DRIVERS = ("dd", "simulated")
 
 
@@ -139,12 +137,6 @@ def _build_debugger(provider_key: str, provider_config: dict[str, Any]) -> Targe
     return DebuggerProvider(parsed)
 
 
-def _build_deployment(provider_key: str, provider_config: dict[str, Any]) -> TargetProvider:
-    _require_real_or_simulation("deploy", provider_config)
-    parsed = build_deployment_provider_config(provider_key, provider_config)
-    return DeploymentProvider(parsed)
-
-
 def is_supported(capability_type: str) -> bool:
     return capability_type in CAPABILITY_PROVIDERS
 
@@ -189,8 +181,6 @@ def validate_provider_config(
         build_network_provider_config(provider_key or capability_type, capability_type, provider_config)
     if family == "debugger":
         build_debugger_provider_config(provider_key or capability_type, provider_config)
-    if family == "deploy":
-        build_deployment_provider_config(provider_key or capability_type, provider_config)
 
 
 def build_provider(
@@ -221,7 +211,4 @@ def build_provider(
         return _build_network(capability_type, provider_key, provider_config)
     if family == "debugger":
         return _build_debugger(provider_key, provider_config)
-    if family == "deploy":
-        return _build_deployment(provider_key, provider_config)
-
     raise ValueError(f"Unsupported capability type '{capability_type}'")

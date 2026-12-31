@@ -11,7 +11,7 @@
  └──────┬──────────────────────────────┬───────────────────────────────┬───────────┘
         │ SQL                           │ HTTP (server-hosted provider) │ long-poll (agents connect out)
    PostgreSQL / SQLite                DD power system            TargetHub agents (Linux / Pi / Windows)
-                                                                     │ serial · deploy · TCP tunnels
+                                                                     │ serial · TCP tunnels · file transfer
                                                                  Embedded targets
 ```
 
@@ -20,11 +20,11 @@
 | Concept | Meaning |
 | --- | --- |
 | **Target** | A board: name, lab, inventory details and status (available/maintenance/retired) |
-| **Capability** | Something you can do with a target: `serial`, `power`, `reset`, `deploy` or `tunnel`. Backed by an agent resource or the server-hosted DD provider. |
+| **Capability** | Something you can do with a target, such as `serial`, `power`, `ssh`, `telnet`, `tunnel`, `gdb`, `ftp` or `sftp`. Backed by an agent resource or the server-hosted DD provider. |
 | **Reservation** | Exclusive ownership of a target for a time window. Overlaps are prevented under a per-target lock. |
 | **Waitlist entry** | A queued request for a specific target; fulfilled automatically on release/expiry |
 | **Session** | One capability of an owned reservation; all hardware operations go through a session |
-| **Agent / resource** | An enrolled host and the hardware/configured resources it reports (serial ports, deploy commands and TCP tunnels) |
+| **Agent / resource** | An enrolled host and the hardware/configured resources it reports (serial ports, TCP tunnels and file-transfer destinations) |
 | **Agent operation** | A queued operation for an agent, leased atomically, with timeout and result |
 
 ## Request flow: power cycle via DD (no agent)
@@ -57,7 +57,6 @@ read/write and queued operation rechecks that gate.
 | Raw SSH/Telnet/HTTP/GDB CLI | `tunnel/ws` → Agent fixed-host TCP socket | Hub/user cannot choose host or port; local Agent config is authoritative |
 | SEGGER/OpenOCD debugger | Agent helper command → GDB TCP port → tunnel | Helper starts and stops with the session; no direct USB exposed to the user |
 | DD power | Server DD provider | DD node/endpoint and API key are server configuration; operation is audited |
-| Project update | Artifact link → Agent → local command | Checksum is verified before a fixed local command receives the temporary file |
 | Modbus/CAN/I2C/SPI via USB-serial converter | Serial capability | Works when the converter presents a serial device |
 | Native vendor USB device | Not implemented | Requires session-scoped USB/IP or a purpose-built Agent resource |
 | Browser FTP/SFTP/file transfer | Not provided | Terminal scope is xterm input/output only |
@@ -75,7 +74,7 @@ tunnel. That board-side allowlist is the cleanest way to make a board accept onl
 - Operation claims and enrollment-token claims are conditional `UPDATE`s, so they are safe with several
   workers and on PostgreSQL or SQLite (WAL mode, busy timeout).
 - Waiters are woken by in-process signals with a 250 ms database fallback, so multi-worker deployments stay correct.
-- Agents run operations concurrently (default 8) but serialise deployment per resource.
+- Agents run operations concurrently (default 8) while reservation-bound file transfers and resource-local operations remain serialized where required.
 - The scheduler runs in every worker; each step is idempotent and claims its rows.
 
 ## Security boundaries

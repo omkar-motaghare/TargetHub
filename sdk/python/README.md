@@ -33,7 +33,6 @@ targethub reserve <target-id> --minutes 60
 targethub open <reservation-id> serial
 targethub serial <session-id> --send "help" --wait 3
 targethub power <session-id> cycle
-targethub deploy <session-id> https://host/fw.bin <sha256>
 targethub console <session-id>              # WebSocket terminal
 targethub tunnel <session-id> --stdio        # SSH ProxyCommand-friendly relay
 targethub grep "Boot complete" --days 7

@@ -27,7 +27,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-EXPECTED_HEAD = "20261229_01"
+EXPECTED_HEAD = "20261231_01"
 
 
 def _alembic_head() -> str:
@@ -249,6 +249,97 @@ def test_upgrade_from_existing_branch_revision_to_head(tmp_path: Path):
     with engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     assert version == _alembic_head()
+
+
+def test_deploy_removal_migration_scrubs_existing_records(tmp_path: Path):
+    db_path = tmp_path / "deploy-removal.sqlite3"
+    db_url = f"sqlite:///{db_path}"
+    _run_alembic(db_url, "upgrade", "20261229_01")
+
+    engine = create_engine(db_url)
+    with Session(engine) as db:
+        target = Target(name="DEPLOY-BOARD", status="available", enabled=True)
+        agent = Agent(
+            name="deploy-agent",
+            hostname="lab-host",
+            status="online",
+            enabled=True,
+            profile_catalog=[
+                {"profile_id": "flash", "resource_type": "deploy"},
+                {"profile_id": "gdb", "resource_type": "tunnel"},
+            ],
+        )
+        db.add_all([target, agent])
+        db.flush()
+        resource = AgentResource(
+            agent_id=agent.id,
+            resource_key="deploy:flash",
+            resource_type="deploy",
+            display_name="Flash",
+            resource_metadata={},
+            available=True,
+        )
+        db.add(resource)
+        db.flush()
+        db.add(
+            TargetCapability(
+                target_id=target.id,
+                agent_id=agent.id,
+                resource_id=resource.id,
+                name="Flash",
+                capability_type="deploy",
+                provider_config={},
+                enabled=True,
+            )
+        )
+        db.add(
+            AgentConfigVersion(
+                agent_id=agent.id,
+                version=1,
+                schema_version=1,
+                desired_config={
+                    "schema_version": 1,
+                    "resources": [
+                        {
+                            "resource_key": "deploy:flash",
+                            "resource_type": "deploy",
+                            "display_name": "Flash",
+                            "metadata": {"profile_id": "flash"},
+                        },
+                        {
+                            "resource_key": "tunnel:gdb",
+                            "resource_type": "tunnel",
+                            "display_name": "GDB",
+                            "metadata": {
+                                "host": "127.0.0.1",
+                                "port": 3333,
+                                "protocol": "gdb",
+                            },
+                        },
+                    ],
+                },
+                config_sha256="old-digest",
+                created_by="admin",
+            )
+        )
+        db.commit()
+
+    _run_alembic(db_url, "upgrade", "head")
+
+    with Session(engine) as db:
+        assert db.query(TargetCapability).count() == 0
+        assert db.query(AgentResource).count() == 0
+        saved_agent = db.query(Agent).one()
+        assert saved_agent.profile_catalog == [
+            {"profile_id": "gdb", "resource_type": "tunnel"}
+        ]
+        version = db.query(AgentConfigVersion).one()
+        assert [item["resource_type"] for item in version.desired_config["resources"]] == [
+            "tunnel"
+        ]
+        assert version.config_sha256 != "old-digest"
+
+    assert "artifacts" not in inspect(engine).get_table_names()
 
 
 def test_agent_config_migration_downgrade_and_reupgrade(tmp_path: Path):

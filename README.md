@@ -24,14 +24,13 @@ TargetHub is an internal embedded-lab orchestration platform for sharing physica
 | Sessions | Reservation-bound and capability-bound exclusive access |
 | Serial | Browser WebSocket console, buffering, transcript download and transcript search |
 | Power | DD Endpoint Control API; simulated mode is available only for demonstrations |
-| Deployment | Arbitrary binary/image artifacts, SHA-256 verification, local or S3-compatible storage and project-specific Agent commands |
 | Network/debug | Browser SSH/Telnet xterm sessions plus separate raw SSH, Telnet, HTTP and GDB CLI tunnels; optional OpenOCD/J-Link helper startup |
 | Agents | Linux, Raspberry Pi and Windows agents with outbound-only communication |
 | Administration | Admin/user/viewer roles, invite-only self-registration, teams, audit, health checks, notifications, reports and API tokens |
 | Automation | REST API, Python SDK/CLI, VS Code extension and CI/HIL workflows |
 
 The Python CLI and VS Code extension cover the production user workflow: reservations/waitlist,
-sessions, serial consoles, tunnels, power, deploy/artifacts, transcript search, teams and reports.
+sessions, serial consoles, tunnels, power, transcript search, teams and reports.
 
 ## Deployment model
 
@@ -44,7 +43,6 @@ Team users and automation
 TargetHub server (Windows or Linux)
   - React UI and FastAPI API
   - PostgreSQL
-  - persistent artifacts
           |
           +--> optional agents near hardware
 ```
@@ -68,7 +66,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 
 The installer requests UAC elevation, installs Docker Desktop if needed, starts Docker, generates protected secrets, builds and starts the stack, creates a Private/Domain firewall rule, registers startup, and verifies liveness/readiness.
 
-If Windows or WSL requests a reboot, reboot and run the same command again. Existing `.env`, database and artifact volumes are reused.
+If Windows or WSL requests a reboot, reboot and run the same command again. Existing `.env`, database and file-transfer volumes are reused.
 
 ### Debian 12, Ubuntu 22.04/24.04 or Raspberry Pi OS Bookworm
 

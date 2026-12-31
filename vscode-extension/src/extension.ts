@@ -583,70 +583,6 @@ export function activate(context: vscode.ExtensionContext): void {
     void vscode.window.showInformationMessage(`TargetHub: tunnel ready on 127.0.0.1:${activeTunnel.port}`)
   })
 
-  register('targethub.deploy', async () => {
-    const hub = await client(context)
-    const session = await sessionFor(hub, 'deploy')
-    if (!session) return
-    const source = await pick(
-      [{ label: 'Uploaded artifact' }, { label: 'URL and SHA-256' }],
-      'Deployment source',
-    )
-    if (!source) return
-    let params: { artifact_id?: string; url?: string; sha256?: string }
-    if (source.label === 'Uploaded artifact') {
-      const artifact = await pick(
-        (await hub.listArtifacts()).map((item) => ({
-          label: item.name,
-          description: `${item.size_bytes} bytes`,
-          detail: item.description,
-          id: item.id,
-        })),
-        'Artifact to deploy',
-      )
-      if (!artifact) return
-      params = { artifact_id: artifact.id }
-    } else {
-      const url = await vscode.window.showInputBox({ prompt: 'Firmware URL' })
-      const sha256 = url ? await vscode.window.showInputBox({ prompt: 'SHA-256 checksum' }) : undefined
-      if (!url || !sha256) return
-      params = { url, sha256 }
-    }
-    const result = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `TargetHub: deploying to ${session.label}…` },
-      () => hub.deploy(session.id, params),
-    )
-    void vscode.window.showInformationMessage(`TargetHub: ${result.message}`)
-  })
-
-  register('targethub.artifacts', async () => {
-    const hub = await client(context)
-    const action = await pick(
-      [{ label: 'List artifacts' }, { label: 'Upload artifact' }, { label: 'Delete artifact' }],
-      'Artifact action',
-    )
-    if (!action) return
-    if (action.label === 'List artifacts') {
-      showJson('Artifacts', await hub.listArtifacts())
-      return
-    }
-    if (action.label === 'Upload artifact') {
-      const chosen = await vscode.window.showOpenDialog({ canSelectMany: false, title: 'Select firmware artifact' })
-      if (!chosen?.[0]) return
-      const description = await vscode.window.showInputBox({ prompt: 'Description (optional)' })
-      if (description === undefined) return
-      showJson('Uploaded artifact', await hub.uploadArtifact(chosen[0].fsPath, description))
-      return
-    }
-    const artifact = await pick(
-      (await hub.listArtifacts()).map((item) => ({ label: item.name, detail: item.description, id: item.id })),
-      'Artifact to delete',
-    )
-    if (artifact) {
-      await hub.deleteArtifact(artifact.id)
-      void vscode.window.showInformationMessage(`TargetHub: deleted ${artifact.label}`)
-    }
-  })
-
   register('targethub.searchTranscripts', async () => {
     const hub = await client(context)
     const text = await vscode.window.showInputBox({ prompt: 'Transcript text (at least 2 characters)' })
@@ -802,39 +738,6 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     const reservation = await pickReservation(hub, 'Reservation for debugger session')
     if (!reservation) return
-
-    const deployChoice = await pick(
-      [
-        { label: 'Skip deploy' },
-        { label: 'Deploy from artifact' },
-        { label: 'Deploy from URL + SHA256' },
-      ],
-      'Deploy before debugging?',
-    )
-    if (!deployChoice) return
-    if (deployChoice.label === 'Deploy from artifact') {
-      const artifact = await pick(
-        (await hub.listArtifacts()).map((item) => ({
-          label: item.name,
-          description: `${item.size_bytes} bytes`,
-          detail: item.description,
-          id: item.id,
-        })),
-        'Artifact to deploy',
-      )
-      if (!artifact) return
-      const deploySession = await hub.openSession(reservation.id, 'deploy')
-      await hub.deploy(deploySession.id, { artifact_id: artifact.id })
-      await hub.closeSession(deploySession.id)
-    } else if (deployChoice.label === 'Deploy from URL + SHA256') {
-      const url = await vscode.window.showInputBox({ prompt: 'Firmware URL' })
-      if (!url) return
-      const sha256 = await vscode.window.showInputBox({ prompt: 'SHA-256 checksum' })
-      if (!sha256) return
-      const deploySession = await hub.openSession(reservation.id, 'deploy')
-      await hub.deploy(deploySession.id, { url, sha256 })
-      await hub.closeSession(deploySession.id)
-    }
 
     const executable = await vscode.window.showInputBox({
       prompt: 'Path to local ELF executable for Cortex-Debug',

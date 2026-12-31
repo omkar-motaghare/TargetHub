@@ -1,6 +1,6 @@
 # TargetHub documentation
 
-TargetHub lets an embedded team reserve and safely use shared physical or IP-accessible targets. Each team operates its own server instance and may attach Linux, Raspberry Pi or Windows agents for serial, relays, deployment tools and restricted network tunnels.
+TargetHub lets an embedded team reserve and safely use shared physical or IP-accessible targets. Each team operates its own server instance and may attach Linux, Raspberry Pi or Windows agents for serial, restricted network tunnels and file transfer.
 
 ## Start here
 
@@ -21,7 +21,7 @@ TargetHub lets an embedded team reserve and safely use shared physical or IP-acc
 
 - **Reservation-only target:** no agent required. TargetHub coordinates ownership but cannot prevent direct-IP bypass.
 - **Server-side power target:** DD power runs on the server; no agent required.
-- **Full embedded target:** an agent provides serial, relay power and deployment tools.
+- **Full embedded target:** an agent provides serial console, restricted network and file-transfer access.
 - **IP-only enforced target:** a gateway agent on the target network provides a reservation-bound SSH/Telnet tunnel.
 - **Debug target:** an agent starts OpenOCD or J-Link GDB Server and forwards the session-bound GDB port.
 

@@ -135,30 +135,6 @@ def build_parser() -> argparse.ArgumentParser:
     log.add_argument("session_id")
     log.add_argument("--include-input", action="store_true")
 
-    deploy = sub.add_parser(
-        "deploy",
-        help="deploy firmware: URL + SHA-256, an uploaded artifact (--artifact-id) or a local file (--file)",
-    )
-    deploy.add_argument("session_id")
-    deploy.add_argument("url", nargs="?")
-    deploy.add_argument("sha256", nargs="?")
-    deploy.add_argument("--artifact-id", help="id of an artifact uploaded to the server")
-    deploy.add_argument("--file", help="upload this local file first, then deploy it")
-    deploy.add_argument("--no-wait", action="store_true", help="return immediately with the operation id")
-    deploy.add_argument("--timeout", type=float, default=900)
-
-    artifact = sub.add_parser("artifact", help="firmware artifacts stored on the server")
-    artifact_sub = artifact.add_subparsers(dest="artifact_command", required=True)
-    artifact_upload = artifact_sub.add_parser("upload", help="upload a firmware file")
-    artifact_upload.add_argument("path")
-    artifact_upload.add_argument("--description")
-    artifact_list = artifact_sub.add_parser("list", help="list uploaded artifacts")
-    artifact_list.add_argument("--mine", action="store_true")
-    artifact_get = artifact_sub.add_parser("get", help="show artifact metadata")
-    artifact_get.add_argument("artifact_id")
-    artifact_delete = artifact_sub.add_parser("delete", help="delete an artifact you uploaded")
-    artifact_delete.add_argument("artifact_id")
-
     report = sub.add_parser("report", help="usage report: utilisation, idle reservations, waitlist (admin)")
     report.add_argument("--days", type=int, default=30, help="period ending now (default 30)")
     report.add_argument(
@@ -580,23 +556,6 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
             emit(client.close_file_session(args.session_id))
     elif command == "log":
         sys.stdout.write(client.serial_log(args.session_id, args.include_input))
-    elif command == "deploy":
-        artifact_id = args.artifact_id
-        if args.file:
-            artifact_id = client.upload_artifact(args.file)["id"]
-        if not artifact_id and not (args.url and args.sha256):
-            print("deploy needs --file, --artifact-id, or both URL and SHA-256", file=sys.stderr)
-            return 2
-        emit(
-            client.deploy(
-                args.session_id,
-                args.url,
-                args.sha256,
-                wait=not args.no_wait,
-                timeout=args.timeout,
-                artifact_id=artifact_id,
-            )
-        )
     elif command == "report":
         if args.csv:
             sys.stdout.write(client.usage_report_csv(args.csv, args.days))
@@ -609,16 +568,6 @@ def dispatch(client: TargetHubClient, args: argparse.Namespace) -> int:
             emit(client.system_overview(severity=args.severity, issues_limit=args.issues_limit))
     elif command == "issues":
         emit(client.system_issues(severity=args.severity, offset=args.offset, limit=args.limit))
-    elif command == "artifact":
-        if args.artifact_command == "upload":
-            emit(client.upload_artifact(args.path, args.description))
-        elif args.artifact_command == "list":
-            emit(client.list_artifacts(mine=args.mine))
-        elif args.artifact_command == "get":
-            emit(client.get_artifact(args.artifact_id))
-        else:
-            client.delete_artifact(args.artifact_id)
-            emit({"deleted": args.artifact_id})
     elif command == "token":
         if args.token_command == "create":
             emit(client.create_api_token(args.name, args.expires_days))

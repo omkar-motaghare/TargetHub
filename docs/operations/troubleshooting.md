@@ -31,7 +31,6 @@ Start with `docker compose ps` and `docker compose logs --tail=200 api`. Every A
 | "Serial path … is not allowed on this Agent" | Only discovered or configured ports can be opened. Add the port to `resources` in the agent config. |
 | Port busy / permission denied | Another program (screen, minicom, an IDE serial monitor) holds the port. Close it. |
 | Garbage on the console | Wrong `baudrate` in the agent config for that port. |
-| Deploy "sha256 mismatch" | The artifact changed or the URL redirects to an error page. Recompute the hash of the exact file. |
 
 ## Power (DD and HTTP)
 

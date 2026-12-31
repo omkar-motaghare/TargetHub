@@ -84,6 +84,6 @@ emulator or script at the other end.
 
 ## Simulated providers on the server
 
-Separate from the tools above, the server has simulated power/serial/deploy providers for quick UI demos.
+Separate from the tools above, the server has simulated power and serial providers for quick UI demos.
 They are **disabled by default outside development**, so a misconfigured production target cannot
 silently fake power. Enable them only on demo instances with `ALLOW_SIMULATED_PROVIDERS=true`.

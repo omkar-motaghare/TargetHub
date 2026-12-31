@@ -82,7 +82,6 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 
 - [ ] Exact board and probe wiring are documented.
 - [ ] `st-info --probe` or OpenOCD detects the STM32F407.
-- [ ] TargetHub deploy flashes a verified artifact using ST-Link.
 - [ ] OpenOCD GDB tunnel starts and stops with the session.
 - [ ] VS Code/GDB connects through the forwarded port.
 - [ ] J-Link is evaluated only after probe model, target support, pinout and VTref are confirmed.
@@ -104,7 +103,7 @@ Use this checklist for the current `develop` release candidate. Record hardware,
 
 - [ ] Run complete backend tests, frontend tests/typecheck/build and Playwright smoke at candidate SHA.
 - [ ] CI, Windows and Docker jobs pass.
-- [ ] Backup database and artifacts; restore into a disposable instance and compare data.
+- [ ] Back up the database and file-transfer volume; restore into a disposable instance and compare data.
 - [ ] Upgrade a representative previous database and verify all core records/workflows.
 - [ ] Rehearse rollback and document compatibility limits.
 - [ ] Logs contain request IDs but no passwords, tokens or provider keys.

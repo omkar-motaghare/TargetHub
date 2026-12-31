@@ -49,7 +49,7 @@ TargetHub is an internal product. Each engineering team installs, operates and m
 - Internal signed image/package distribution.
 - Explicit support matrix and lifecycle policy.
 - Upgrade/rollback orchestration.
-- Disk, log, artifact and transcript retention safeguards.
+- Disk, log, file-transfer and transcript retention safeguards.
 - Gateway Agent profile for fail-closed network isolation: session-scoped SSH/Telnet/SFTP,
   controlled FTP passive-port proxying, local IP/port allowlists, firewall admission and cleanup.
 - USB/IP profile for native vendor USB devices when a software package cannot use serial or GDB.

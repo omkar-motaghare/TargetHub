@@ -73,21 +73,6 @@ def test_expired_access_token_is_refreshed_once():
     assert client.token == "new" and client.refresh_token == "thr_2" and state["calls"] == 2
 
 
-def test_deploy_submits_async_and_waits_for_completion():
-    statuses = iter(["in_progress", "completed"])
-    client, recorder = make_client(
-        {
-            ("POST", "/api/v1/sessions/s1/execute"): {"operation_id": "op1", "status": "pending"},
-            ("GET", "/api/v1/sessions/s1/operations/op1"): lambda _r: httpx.Response(
-                200, json={"status": next(statuses), "message": "Deployment complete"}
-            ),
-        }
-    )
-    result = client.deploy("s1", "https://x/fw.bin", "a" * 64)
-    assert result["status"] == "completed"
-    assert recorder.requests[0].url.params["wait"] == "false"
-
-
 def test_serial_expect_reads_until_pattern():
     chunks = iter(["boot", "ing...\nboard> "])
     client, recorder = make_client(
@@ -107,7 +92,7 @@ def test_execute_and_helpers_send_expected_payloads():
         }
     )
     client.power("s1", "cycle")
-    client.deploy("s1", "https://x/fw.bin", "a" * 64, wait=False)
+    client.submit("s1", "reset")
     client.serial_write("s1", "ls\n")
     assert client.serial_read("s1", size=10) == "hi"
 
@@ -115,9 +100,10 @@ def test_execute_and_helpers_send_expected_payloads():
 
     assert json.loads(recorder.requests[0].content) == {"operation": "cycle", "params": {}}
     assert json.loads(recorder.requests[1].content) == {
-        "operation": "deploy",
-        "params": {"url": "https://x/fw.bin", "sha256": "a" * 64},
+        "operation": "reset",
+        "params": {},
     }
+    assert recorder.requests[1].url.params["wait"] == "false"
     assert recorder.requests[3].url.params["size"] == "10"
 
 
@@ -148,37 +134,6 @@ def test_network_failure_is_reported_with_status_zero():
     with pytest.raises(TargetHubError) as caught:
         client.list_targets()
     assert caught.value.status_code == 0
-
-
-def test_upload_artifact_sends_multipart_and_deploy_by_artifact_id(tmp_path):
-    import json
-
-    firmware = tmp_path / "fw.bin"
-    firmware.write_bytes(b"image")
-    client, recorder = make_client(
-        {
-            ("POST", "/api/v1/artifacts"): {"id": "a1", "sha256": "b" * 64},
-            ("GET", "/api/v1/artifacts"): [{"id": "a1"}],
-            ("DELETE", "/api/v1/artifacts/a1"): lambda _r: httpx.Response(204),
-            ("POST", "/api/v1/sessions/s1/execute"): {"message": "ok", "data": {}},
-        }
-    )
-    assert client.upload_artifact(str(firmware), "rc1")["id"] == "a1"
-    upload = recorder.requests[0]
-    assert upload.headers["content-type"].startswith("multipart/form-data")
-    assert b'filename="fw.bin"' in upload.content and b"image" in upload.content and b"rc1" in upload.content
-
-    assert client.list_artifacts(mine=True) == [{"id": "a1"}]
-    assert recorder.requests[1].url.params["mine"] == "true"
-    client.delete_artifact("a1")
-
-    client.deploy("s1", artifact_id="a1", wait=False)
-    assert json.loads(recorder.requests[3].content)["params"] == {"artifact_id": "a1"}
-
-    import pytest as _pytest
-
-    with _pytest.raises(ValueError):
-        client.deploy("s1")
 
 
 def test_usage_report_requests_the_period_ending_now():
@@ -247,7 +202,7 @@ def test_websocket_tls_options_follow_private_ca_setting(monkeypatch):
     assert client.websocket_connect_kwargs()["ssl"].check_hostname is False
 
 
-def test_artifact_notification_and_health_helpers():
+def test_notification_and_health_helpers():
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -259,12 +214,10 @@ def test_artifact_notification_and_health_helpers():
         return httpx.Response(200, json={"id": "a1"})
 
     client = TargetHubClient("http://hub", transport=httpx.MockTransport(handler))
-    assert client.get_artifact("a1") == {"id": "a1"}
     assert client.mark_notifications_read("n1") == {"updated": 1}
     assert client.health_check_results("t1", 5) == []
     client.run_health_check("t1")
     assert seen == [
-        ("GET", "/api/v1/artifacts/a1", {}),
         ("POST", "/api/v1/notifications/read", {"id": "n1"}),
         ("GET", "/api/v1/targets/t1/health-check/results", {"limit": "5"}),
         ("POST", "/api/v1/targets/t1/health-check/run", {}),

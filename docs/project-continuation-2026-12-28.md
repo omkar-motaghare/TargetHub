@@ -191,7 +191,7 @@ Add Python SDK/CLI open, list, upload, download and close operations for FTP/SFT
 Priority workflow:
 
 1. Select target/reservation from VS Code.
-2. Deploy artifact/checksum.
+2. Restricted file-transfer and debugger workflows.
 3. Reserve/open `gdb` capability.
 4. Start a TargetHub raw tunnel to the Agent-local J-Link GDB server.
 5. Generate or update a Cortex-Debug launch configuration.
@@ -267,7 +267,7 @@ Remaining manual hardware/infrastructure gates before production remain unchange
 - Public/internal trusted HTTPS endpoint and Agent trust-chain verification in live environment.
 - Real FTP/SFTP server qualification (including passive range/network policy in target topology).
 - Real J-Link + Cortex-Debug end-to-end board qualification.
-- Physical DD destructive power checks and real firmware deploy outcomes.
+- Physical DD destructive power checks and debugger/file-transfer outcomes.
 - Live canary rollout/rollback evidence and final operations sign-off.
 
 Notes:

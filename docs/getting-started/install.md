@@ -1,6 +1,6 @@
 # Installation
 
-TargetHub is installed once per team. The server contains the web UI, API, PostgreSQL database and artifact storage. Agents are optional and are installed only on machines that need to reach serial ports, relays, flashing tools or restricted network services.
+TargetHub is installed once per team. The server contains the web UI, API and PostgreSQL database. Agents are optional and are installed only on machines that need to reach serial ports or restricted network/file-transfer services.
 
 ## Supported server hosts
 

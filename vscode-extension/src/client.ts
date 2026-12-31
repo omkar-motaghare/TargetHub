@@ -1,5 +1,3 @@
-import { readFile } from 'node:fs/promises'
-import { basename } from 'node:path'
 import WebSocket from 'ws'
 
 export class HubError extends Error {
@@ -41,7 +39,6 @@ export type FileTransfer = {
   created_at: string
   completed_at: string | null
 }
-export type Artifact = { id: string; name: string; description?: string; size_bytes: number; sha256: string }
 export type Team = { id: string; name: string; description?: string; members: string[]; target_ids: string[] }
 export type TranscriptHit = {
   session_id: string
@@ -81,7 +78,6 @@ export class HubClient {
     path: string,
     body?: unknown,
     form?: URLSearchParams,
-    upload?: FormData,
   ): Promise<T> {
     const headers: Record<string, string> = {}
     if (this.token) headers.Authorization = `Bearer ${this.token}`
@@ -91,7 +87,7 @@ export class HubClient {
       response = await this.doFetch(`${this.baseUrl.replace(/\/$/, '')}/api/v1${path}`, {
         method,
         headers,
-        body: upload ?? form ?? (body === undefined ? undefined : JSON.stringify(body)),
+        body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
       })
     } catch (error) {
       throw new HubError(0, `Cannot reach TargetHub: ${error instanceof Error ? error.message : String(error)}`)
@@ -254,30 +250,6 @@ export class HubClient {
 
   leaveWaitlist(entryId: string): Promise<WaitlistEntry> {
     return this.request('DELETE', `/waitlist/${encodeURIComponent(entryId)}`)
-  }
-
-  async uploadArtifact(path: string, description?: string): Promise<Artifact> {
-    const data = await readFile(path)
-    const form = new FormData()
-    form.append('file', new Blob([data]), basename(path))
-    if (description) form.append('description', description)
-    return this.request('POST', '/artifacts', undefined, undefined, form)
-  }
-
-  listArtifacts(): Promise<Artifact[]> {
-    return this.request('GET', '/artifacts')
-  }
-
-  deleteArtifact(artifactId: string): Promise<void> {
-    return this.request('DELETE', `/artifacts/${encodeURIComponent(artifactId)}`)
-  }
-
-  deploy(sessionId: string, params: { artifact_id?: string; url?: string; sha256?: string }) {
-    return this.request<{ message: string; data: Record<string, unknown> }>(
-      'POST',
-      `/sessions/${encodeURIComponent(sessionId)}/execute`,
-      { operation: 'deploy', params },
-    )
   }
 
   openFileSession(

@@ -19,7 +19,7 @@ invitation before it expires.
 | Role | Can |
 | --- | --- |
 | **viewer** | See targets, availability and the calendar. Cannot reserve. |
-| **user** | Everything a viewer can, plus reserve, join waitlists, open sessions and use consoles, power and deploy on **their own** reservations. |
+| **user** | Everything a viewer can, plus reserve, join waitlists, open sessions and use consoles and power on **their own** reservations. |
 | **admin** | Everything, plus manage targets, agents, users, policy, webhooks; force-release any reservation; read the audit log. |
 
 ## Finding a board: Targets
@@ -32,7 +32,7 @@ The **Targets** page shows every board with a live state:
 - **Maintenance** / **Retired**: an admin has taken it out of service (the reason is shown).
 
 Filter by **tag** (for example `stm32`, `rack-2`, `nightly`) or by state. Each card lists its capabilities
-(serial, power, deploy). A capability marked *simulated* has no real hardware behind it.
+(serial, power, tunnels and file transfer). A capability marked *simulated* has no real hardware behind it.
 
 ## Teams
 
@@ -57,7 +57,7 @@ reservations you can hold at once. The reserve dialog tells you the limits.
 
 From **Reservations** you can:
 
-- **Open a session** for a capability (serial console, power, deploy).
+- **Open a session** for a capability such as serial console, power, tunnel or file transfer.
 - **Extend** your reservation, within the maximum duration. If others are waiting, extending may be
   blocked by policy so the board is not held indefinitely.
 - **Release** the board as soon as you are done; the next person in the waitlist gets it.
@@ -154,15 +154,6 @@ when the reservation ends.
 line). The result says whether the device **confirmed** the new state. *Accepted, not confirmed yet*
 means the DD server published the command but the relay has not reported back. Check status again before
 assuming the board is off.
-
-### Deploy firmware
-
-You can deploy in two ways. **Upload the firmware to TargetHub** (recommended): in the deploy session choose *Upload a file* and pick the firmware (or pick one you uploaded earlier), and TargetHub stores
-it and computes its SHA-256, and the agent downloads it through a short-lived signed link. From the command line:
-`targethub artifact upload fw.bin`, then `targethub deploy <session-id> --artifact-id <id>`, or in one step
-`targethub deploy <session-id> --file fw.bin`. Or **give an artifact URL** (HTTPS) and its SHA-256. The agent downloads it, verifies the checksum and runs the
-flashing command the administrator configured for that board. The output of the flashing tool is shown
-when it finishes. Long deployments run in the background; the page polls until they are done.
 
 ## Notifications
 

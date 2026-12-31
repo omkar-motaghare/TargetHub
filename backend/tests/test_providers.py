@@ -8,7 +8,6 @@ import pytest
 
 from app.providers import registry
 from app.providers.debugger import DebuggerProvider, build_debugger_provider_config
-from app.providers.deployment import DeploymentProvider, build_deployment_provider_config
 from app.providers.network import NetworkProvider, build_network_provider_config
 from app.providers.power import PowerProvider, PowerProviderConfig
 from app.providers.serial import SimulatedSerialProvider
@@ -35,7 +34,7 @@ def test_registry_maps_capabilities_to_providers():
     assert registry.is_supported("power")
     assert registry.is_supported("ssh")
     assert registry.is_supported("jlink")
-    assert registry.is_supported("deploy")
+    assert not registry.is_supported("deploy")
     assert not registry.is_supported("unknown")
 
 
@@ -59,15 +58,6 @@ def test_debugger_requires_attach_before_core_ops():
     assert provider.execute("attach").success is True
     assert provider.execute("halt").data["core"] == "halted"
     assert provider.execute("resume").data["core"] == "running"
-
-
-def test_deployment_records_last_artifact():
-    provider = DeploymentProvider(build_deployment_provider_config("deploy-test-1", {}))
-    result = provider.execute("deploy", {"artifact": "app.bin"})
-    assert result.success is True
-    assert result.data["artifact"] == "app.bin"
-    status = provider.execute("status")
-    assert status.data["artifact"] == "app.bin"
 
 
 def test_network_exec_returns_output():
@@ -133,44 +123,6 @@ def test_network_real_exec_rejects_non_allowlisted_command():
     assert "allowed_commands" in denied.message
 
 
-def test_deployment_real_rejects_unsafe_artifact_path():
-    provider = DeploymentProvider(
-        build_deployment_provider_config(
-            "deploy-real-1",
-            {
-                "mode": "real",
-                "controller_url": "http://deploy.local",
-                "target_id": "board-a",
-            },
-        )
-    )
-    result = provider.execute("deploy", {"artifact": "../secret.bin", "bytes": 42})
-    assert result.success is False
-    assert "must not contain '..'" in result.message
-
-
-def test_deployment_real_reports_timeout(monkeypatch):
-    provider = DeploymentProvider(
-        build_deployment_provider_config(
-            "deploy-real-2",
-            {
-                "mode": "real",
-                "controller_url": "http://deploy.local",
-                "target_id": "board-a",
-                "timeout_seconds": 0.5,
-            },
-        )
-    )
-
-    def _timeout(*_args, **_kwargs):
-        raise TimeoutError("timed out")
-
-    monkeypatch.setattr("urllib.request.urlopen", _timeout)
-    result = provider.execute("status")
-    assert result.success is False
-    assert "timed out" in result.message.lower()
-
-
 def test_debugger_real_actions_flow(monkeypatch):
     provider = DebuggerProvider(
         build_debugger_provider_config(
@@ -219,7 +171,7 @@ def test_power_real_reports_unreachable_controller(monkeypatch):
 def test_registry_validates_all_real_provider_configs():
     with pytest.raises(ValueError, match="controller_url"):
         registry.validate_provider_config("ssh", "net-a", {"mode": "real"})
-    with pytest.raises(ValueError, match="target_id"):
+    with pytest.raises(ValueError, match="Unsupported capability type"):
         registry.validate_provider_config("deploy", "dep-a", {"mode": "real", "controller_url": "http://x"})
     with pytest.raises(ValueError, match="probe_id"):
         registry.validate_provider_config("jlink", "dbg-a", {"mode": "real", "controller_url": "http://x"})

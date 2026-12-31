@@ -191,14 +191,27 @@ def test_private_metadata_is_not_reported_to_the_hub(runtime):
     config = {
         "resources": [
             {
-                "resource_key": "deploy:flash",
-                "resource_type": "deploy",
-                "metadata": {"command": ["flash", "{artifact}"], "api_key": "secret", "timeout": 30},
+                "resource_key": "tunnel:board",
+                "resource_type": "tunnel",
+                "metadata": {
+                    "host": "192.168.50.21",
+                    "port": 22,
+                    "protocol": "tcp",
+                    "api_key": "secret",
+                    "timeout": 30,
+                },
             }
         ]
     }
-    reported = [item for item in runtime.discover_resources(config) if item["resource_key"] == "deploy:flash"]
-    assert reported[0]["metadata"] == {"timeout": 30}
+    reported = [
+        item for item in runtime.discover_resources(config) if item["resource_key"] == "tunnel:board"
+    ]
+    assert reported[0]["metadata"] == {
+        "host": "192.168.50.21",
+        "port": 22,
+        "protocol": "tcp",
+        "timeout": 30,
+    }
 
 
 def test_router_reports_unexpected_errors_instead_of_hanging(runtime, monkeypatch):

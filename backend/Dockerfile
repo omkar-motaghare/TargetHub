@@ -12,7 +12,7 @@ RUN npm run build
 FROM python:3.12-slim
 
 LABEL org.opencontainers.image.title="TargetHub" \
-      org.opencontainers.image.description="Embedded lab orchestration: reservations, serial consoles, power and deploy" \
+      org.opencontainers.image.description="Embedded lab orchestration: reservations, serial consoles, power and tunnels" \
       org.opencontainers.image.source="https://github.com/omkar-motaghare/TargetHub" \
       org.opencontainers.image.licenses="Apache-2.0"
 
@@ -34,7 +34,7 @@ COPY backend/ /app
 COPY --from=frontend-builder /workspace/frontend/dist /app/app/web/react
 
 RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin targethub \
-    && mkdir -p /data/artifacts /data/file-transfers /app/app/logs \
+    && mkdir -p /data/file-transfers /app/app/logs \
     && chown -R targethub:targethub /data /app/app/logs
 
 USER targethub

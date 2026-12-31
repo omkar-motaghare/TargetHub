@@ -1,12 +1,8 @@
-import hashlib
 import importlib.util
 import os
 import pty
 import stat
-import threading
 import time
-from functools import partial
-from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -137,62 +133,6 @@ def test_gpiod_reports_missing_tools_and_startup_errors(runtime, tmp_path, monke
     gpioset.chmod(0o755)
     failed = power.execute("on", {"backend": "gpiod", "chip": "gpiochip4", "line": 23})
     assert not failed["success"] and "line busy" in failed["message"]
-
-
-class QuietHandler(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        return None
-
-
-@pytest.fixture
-def artifact_server(tmp_path):
-    served = tmp_path / "served"
-    served.mkdir()
-    payload = b"firmware-bytes" * 100
-    (served / "fw.bin").write_bytes(payload)
-    server = HTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(served)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}/fw.bin", hashlib.sha256(payload).hexdigest()
-    server.shutdown()
-    server.server_close()
-
-
-def test_deploy_verifies_checksum_then_runs_configured_command(runtime, tmp_path, artifact_server):
-    url, digest = artifact_server
-    out = tmp_path / "flashed.bin"
-    meta = {"command": ["cp", "{artifact}", str(out)], "allow_http": True}
-    deploy = runtime.DeployRuntime()
-
-    result = deploy.execute("deploy", {"url": url, "sha256": digest}, meta)
-    assert result["success"], result
-    assert hashlib.sha256(out.read_bytes()).hexdigest() == digest
-    assert deploy.execute("status", {}, meta)["data"]["status"] == "ok"
-
-
-def test_deploy_refuses_checksum_mismatch_and_plain_http(runtime, tmp_path, artifact_server):
-    url, digest = artifact_server
-    out = tmp_path / "flashed.bin"
-    meta = {"command": ["cp", "{artifact}", str(out)], "allow_http": True}
-    deploy = runtime.DeployRuntime()
-
-    mismatch = deploy.execute("deploy", {"url": url, "sha256": "0" * 64}, meta)
-    assert not mismatch["success"] and "mismatch" in mismatch["message"]
-    assert not out.exists()
-
-    refused = deploy.execute("deploy", {"url": url, "sha256": digest}, {"command": ["true"]})
-    assert not refused["success"] and "https" in refused["message"]
-
-
-def test_deploy_reports_missing_program_before_download(runtime):
-    deploy = runtime.DeployRuntime()
-    result = deploy.execute(
-        "deploy",
-        {"url": "https://hub.invalid/artifact", "sha256": "0" * 64},
-        {"command": ["missing-jlink-command", "{artifact}"]},
-    )
-    assert not result["success"]
-    assert "missing-jlink-command" in result["message"]
-    assert "not installed or executable" in result["message"]
 
 
 def test_router_rejects_agent_power_resources(runtime):

@@ -23,7 +23,6 @@ const agent: Agent = {
   credential_created_at: '2026-12-25T08:00:00Z',
   credential_revoked_at: null,
   profiles: [
-    { profile_id: 'flash-stm32', resource_type: 'deploy' },
     { profile_id: 'gdb-local', resource_type: 'tunnel' },
   ],
   resources: [],
@@ -106,7 +105,7 @@ describe('Admin Agents managed configuration', () => {
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Board SSH' } })
     fireEvent.change(screen.getByLabelText('Host'), { target: { value: '192.168.50.21' } })
 
-    expect(screen.queryByRole('option', { name: /serial|power/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /serial|power|deploy/i })).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/command|secret/i)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Save version' }))
     await waitFor(() => expect(api.publishAgentConfig).toHaveBeenCalled())
@@ -131,15 +130,15 @@ describe('Admin Agents managed configuration', () => {
     expect(input).toHaveFocus()
   })
 
-  it('filters profiles by resource type and blocks an unavailable profile', async () => {
+  it('blocks an unavailable profile', async () => {
     vi.mocked(api.getAgentConfig).mockResolvedValue(state({
       desired_version: 1,
       config: {
         schema_version: 1,
         resources: [{
-          resource_key: 'deploy:old',
-          resource_type: 'deploy',
-          display_name: 'Old deploy',
+          resource_key: 'tunnel:old',
+          resource_type: 'tunnel',
+          display_name: 'Old tunnel',
           metadata: { profile_id: 'retired-profile' },
         }],
       },
@@ -147,8 +146,7 @@ describe('Admin Agents managed configuration', () => {
     render(<AdminAgents />)
     expect(await screen.findByText(/not available on this Agent/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save version' })).toBeDisabled()
-    expect(screen.getByRole('option', { name: 'flash-stm32' })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'gdb-local' })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'gdb-local' })).toBeInTheDocument()
   })
 
   it('retains a draft and reloads the expected version on conflict', async () => {

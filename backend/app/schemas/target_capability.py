@@ -16,7 +16,6 @@ class CapabilityType(StrEnum):
     JLINK = "jlink"
     POWER = "power"
     RESET = "reset"
-    DEPLOY = "deploy"
     TUNNEL = "tunnel"
 
 

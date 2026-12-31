@@ -221,7 +221,7 @@ docs/targethub-team-adoption-playbook.md
 4. Migration 20261228_02 canary deployment.
 5. Browser SSH real-board E2E fingerprint correction and test.
 6. Browser Telnet real-board qualification.
-7. Real deploy/firmware flashing qualification.
+7. Real debugger target qualification.
 8. J-Link physical wiring/probe qualification.
 9. Generic GDB/Cortex-Debug launch integration in VS Code.
 10. FTP/SFTP SDK and CLI parity.
@@ -265,7 +265,6 @@ Keep credentials off command-line arguments and output. Preserve existing target
 Implement the workflow:
 
 Reserve target
-  -> deploy artifact
   -> open Agent-backed gdb capability
   -> TargetHub starts local tunnel to Agent-local J-Link GDB server
   -> Cortex-Debug launches against the local tunneled port
@@ -276,7 +275,7 @@ Do not replace Cortex-Debug. Integrate with it using TargetHub session/tunnel li
 
 5.4 Hardware qualification
 
-- STM32/OpenOCD or equivalent deploy/debug target.
+- STM32/OpenOCD or equivalent debugger target.
 - Real Segger J-Link and supported target wiring.
 - Cortex-Debug launch/stop/reconnect.
 - Browser SSH and Telnet.
@@ -349,7 +348,7 @@ Project summary:
 - TargetHub orchestrates shared embedded hardware through Browser, CLI and VS Code clients, a
   FastAPI Hub, and Agents installed near the hardware.
 - The intended flow is: reservation -> session -> Agent operation -> fixed target resource.
-- Existing completed capabilities include serial, DD power, deployment, managed Agent configuration,
+- Existing completed capabilities include serial, DD power, managed Agent configuration,
   raw tunnels, browser SSH and browser Telnet.
 - RIG-01 and RIG-02 were upgraded to Agent 0.3.0.
 - Live Hub migration head at the last verified deployment is 20261228_01.
@@ -411,17 +410,16 @@ Non-negotiable constraints:
 - FTP passive ports remain bounded and explicitly configured.
 - Global, per-user and per-Agent quotas remain atomic and backpressured.
 - Late Agent callbacks must not resurrect cancelled/expired transfers.
-- Raw tunnel, serial, DD power, deploy and browser terminal behavior must not regress.
+- Raw tunnel, serial, DD power and browser terminal behavior must not regress.
 
 After Slice 1 is approved:
 
 - Add Python SDK and CLI parity for FTP/SFTP open/list/upload/download/close.
 - Keep credentials out of argv and command output.
 - Add VS Code extension file-transfer workflows.
-- Add Cortex-Debug integration using the existing reservation-bound GDB raw tunnel and artifact deploy
-  workflow; do not replace Cortex-Debug.
+- Add Cortex-Debug integration using the existing reservation-bound GDB raw tunnel; do not replace Cortex-Debug.
 - Intended debug flow:
-  reserve target -> deploy firmware -> open gdb session -> obtain local tunneled port
+  reserve target -> open gdb session -> obtain local tunneled port
   -> launch Cortex-Debug -> terminate tunnel/session on stop, expiry or extension deactivation.
 - Standardize labels as:
   - SSH Terminal — Browser

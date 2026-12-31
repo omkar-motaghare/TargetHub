@@ -121,7 +121,7 @@ elif [ "$SETUP_REQUIRED" = "yes" ] && [ "$CREATE_ADMIN" -eq 0 ]; then
 fi
 echo
 echo "Next steps:"
-echo "  1. Admin -> Targets: add your boards and their capabilities (serial, power, deploy)."
+echo "  1. Admin -> Targets: add your boards and their capabilities (serial, power, tunnels)."
 echo "  2. Admin -> Agents or Power: connect hardware (see the README, 'Connect hardware')."
 echo "  3. Admin -> Users: create accounts for your team."
 echo

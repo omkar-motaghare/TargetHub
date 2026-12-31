@@ -236,18 +236,28 @@ class AgentService:
         agent.platform = platform or agent.platform
         if profiles is not None:
             agent.profile_catalog = [
-                item.model_dump() if hasattr(item, "model_dump") else dict(item)
+                profile
                 for item in profiles
+                if (profile := item.model_dump() if hasattr(item, "model_dump") else dict(item)).get(
+                    "resource_type"
+                )
+                != "deploy"
             ]
         came_back = agent.status == "offline"
         agent.status = "online"
         agent.last_seen_at = self._now()
 
-        existing_by_key = {(item.resource_key, item.resource_type): item for item in agent.resources}
+        existing_by_key = {
+            (item.resource_key, item.resource_type): item
+            for item in agent.resources
+            if item.resource_type != "deploy"
+        }
         seen_keys: set[tuple[str, str]] = set()
         next_resources: list[AgentResource] = []
 
         for item in resources:
+            if item.resource_type == "deploy":
+                continue
             key = (item.resource_key, item.resource_type)
             if key in seen_keys:
                 continue

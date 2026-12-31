@@ -24,14 +24,12 @@ from app.services.operation_signals import (
 from app.services.terminal_auth_service import TerminalAuthService
 
 SERIAL_OPERATION_ALLOWLIST = ("open", "read", "write", "close")
-DEPLOY_OPERATION_ALLOWLIST = ("deploy", "status")
 TUNNEL_OPERATION_ALLOWLIST = ("open", "read", "write", "close")
 TERMINAL_OPERATION_ALLOWLIST = ("open", "read", "write", "resize", "close")
 FTP_OPERATION_ALLOWLIST = ("open", "list", "upload", "download", "close")
 SFTP_OPERATION_ALLOWLIST = ("open", "list", "upload", "download", "close")
 AGENT_OPERATION_ALLOWLISTS = {
     "serial": SERIAL_OPERATION_ALLOWLIST,
-    "deploy": DEPLOY_OPERATION_ALLOWLIST,
     "tunnel": TUNNEL_OPERATION_ALLOWLIST,
     "terminal": TERMINAL_OPERATION_ALLOWLIST,
     "ftp": FTP_OPERATION_ALLOWLIST,
@@ -39,7 +37,7 @@ AGENT_OPERATION_ALLOWLISTS = {
 }
 ALL_AGENT_OPERATIONS = sorted({op for ops in AGENT_OPERATION_ALLOWLISTS.values() for op in ops})
 # Long-running families get a larger wait/lease window than the serial default.
-FAMILY_TIMEOUT_FLOOR_SECONDS = {"deploy": 600.0, "ftp": 600.0, "sftp": 600.0}
+FAMILY_TIMEOUT_FLOOR_SECONDS = {"ftp": 600.0, "sftp": 600.0}
 PENDING_EXPIRY_SECONDS = 900
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "timed_out"}
 # Serial reads may block on the Agent for up to this long waiting for data.
@@ -503,18 +501,6 @@ class AgentOperationService:
             return cls._sanitize_terminal_params(operation, params)
         if family in {"ftp", "sftp"}:
             return cls._sanitize_file_params(operation, params)
-        if family == "deploy" and operation == "deploy":
-            url = params.get("url")
-            digest = params.get("sha256")
-            if not isinstance(url, str) or not url.startswith(("https://", "http://")) or len(url) > 2048:
-                raise ConflictResource("Deploy requires an http(s) artifact 'url'")
-            if (
-                not isinstance(digest, str)
-                or len(digest) != SHA256_HEX_LENGTH
-                or any(char not in "0123456789abcdefABCDEF" for char in digest)
-            ):
-                raise ConflictResource("Deploy requires a 64-character hex 'sha256'")
-            return {"url": url, "sha256": digest.lower()}
         return {}
 
     @staticmethod

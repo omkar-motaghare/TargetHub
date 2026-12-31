@@ -8,16 +8,15 @@
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Core API/domain | Implemented | Users/RBAC, targets, capabilities, reservations, sessions, agents, waitlist, teams, artifacts, audit, reports and health checks |
+| Core API/domain | Implemented | Users/RBAC, targets, capabilities, reservations, sessions, agents, waitlist, teams, audit, reports and health checks |
 | React UI | Implemented | Includes responsive target tiles, reservation actions, administration, reports and health-check views |
-| PostgreSQL/Alembic | Implemented | Fresh installs and the 0.1 → 0.2 staged upgrade verified; current head is `20261229_01` |
+| PostgreSQL/Alembic | Implemented | Fresh installs and the 0.1 → 0.2 staged upgrade verified; deploy removal is at `20261231_01` |
 | Windows server installer | Pilot-ready | Installs Docker Desktop, starts stack, repairs configuration, creates firewall/startup task and performs health checks |
 | Linux server installer | Pilot-ready | Installs Docker Engine/Compose on supported APT distributions and enables reboot persistence |
 | Linux/Raspberry Pi agent | Implemented and partially field-verified | Persistent Pi 5 Yocto service passed two reboot tests, real FTDI serial and SSH tunnel |
 | Windows agent | Implemented, field validation pending | Installer now bootstraps Python 3.12 and pyserial; real COM-port and reboot validation pending |
 | Serial | Implemented and field-verified in core flow | Real Pi FTDI serial open/read/write/close and 958-byte PostgreSQL transcript verified; special keys/reconnect/unplug remain manual |
 | Power | Implemented, hardware qualification pending | DD Endpoint Control API only; Agent GPIO and generic HTTP power are out of scope |
-| Deployment | Implemented, hardware qualification pending | Arbitrary artifact upload/URL, checksum enforcement and project-specific Agent commands |
 | SSH/Telnet/HTTP/GDB tunnels | Implemented and SSH field-verified | CLI → WebSocket → Agent → fixed TCP destination; Telnet/HTTP/GDB field validation remains manual |
 | Browser SSH/Telnet terminals | Implemented, hardware qualification pending | Agent-terminated xterm sessions with SSH pinning, sealed auth, no transcript, persistent generation fencing and bounded resume |
 | CI/release | Present | CI/release workflows are implemented and quality-gated; local release gates passed on 2026-12-29 (backend/full tests, frontend build/tests, extension build/tests/package, SDK tests, Ruff, strict MkDocs) |

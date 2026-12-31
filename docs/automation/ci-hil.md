@@ -31,15 +31,11 @@ targethub whoami | targets [--tag T] [--free] | reservations | calendar | waitli
 targethub reserve <target> | --tag T  [--minutes N] [--note TEXT] [--wait --timeout S]
 targethub extend <reservation-id> --minutes N
 targethub release <reservation-id | target>
-targethub open <reservation-id> <serial|power|deploy> [--capability-id ID]
+targethub open <reservation-id> <serial|power|tunnel|ftp|sftp> [--capability-id ID]
 targethub power <session-id> <status|on|off|cycle|reset>
 targethub serial <session-id> [--send TEXT] [--expect TEXT] [--wait SECONDS]
 targethub console <session-id>                     # interactive, Ctrl+] to quit
 targethub log <session-id> [--include-input]        # transcript
-targethub deploy <session-id> <url> <sha256> [--no-wait] [--timeout S]
-targethub deploy <session-id> --file build/fw.bin        # upload to TargetHub, then deploy
-targethub deploy <session-id> --artifact-id <id>         # deploy an already uploaded image
-targethub artifact upload|list|delete ...
 targethub close <session-id>
 targethub token create NAME [--expires-days N] | token list | token revoke ID
 ```
@@ -67,9 +63,7 @@ jobs:
           res=$(targethub reserve --tag stm32 --minutes 30 --note "CI ${GITHUB_RUN_ID}" --wait --timeout 1800 | jq -r .id)
           trap 'targethub release "$res" >/dev/null' EXIT
           power=$(targethub open "$res" power | jq -r .id)
-          deploy=$(targethub open "$res" deploy | jq -r .id)
           serial=$(targethub open "$res" serial | jq -r .id)
-          targethub deploy "$deploy" --file firmware.bin   # uploads to TargetHub, agent verifies the SHA-256
           targethub power "$power" cycle
           targethub serial "$serial" --expect "Self-test PASSED" --wait 60
           targethub log "$serial" > serial.log
@@ -111,8 +105,8 @@ def test_boots_after_power_cycle(board):
 Useful SDK calls: `list_targets(tag)`, `reserve(target, minutes)`, `reserve_any(tag, minutes)`,
 `wait_for_reservation(...)`, `extend_reservation(id, minutes)`, `open_session(reservation_id, type)`,
 `serial_write`, `serial_read(size, wait_ms)`, `serial_expect(pattern, timeout)`, `serial_log`,
-`power(session, op)`, `deploy(session, url, sha256)` or `deploy(session, artifact_id=...)`, `upload_artifact(path)`, `submit()`/`wait_operation()` for async
-operations, `notifications()`. Errors raise `TargetHubError(status_code, detail)`.
+`power(session, op)`, `submit()`/`wait_operation()` for async operations, and `notifications()`.
+Errors raise `TargetHubError(status_code, detail)`.
 
 ## Tips
 

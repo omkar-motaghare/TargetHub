@@ -111,18 +111,15 @@ describe('HubClient serial and reservations', () => {
 })
 
 describe('HubClient completed client surfaces', () => {
-  it('closes sessions and manages waitlist and artifacts', async () => {
+  it('closes sessions and manages waitlist', async () => {
     const { hub, fetchMock } = clientWith(() => respond({ id: 'x', status: 'closed' }))
     await hub.closeSession('s1')
     await hub.joinWaitlist('t1', undefined, 30)
     await hub.leaveWaitlist('w1')
-    await hub.deleteArtifact('a1')
-
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
       'http://hub.test/api/v1/sessions/s1/close',
       'http://hub.test/api/v1/waitlist',
       'http://hub.test/api/v1/waitlist/w1',
-      'http://hub.test/api/v1/artifacts/a1',
     ])
   })
 

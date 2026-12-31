@@ -38,9 +38,7 @@ Publish payloads contain `expected_version` and:
   "schema_version": 1,
   "resources": [
     {"resource_key":"tunnel:board-ssh","resource_type":"tunnel","display_name":"Board SSH",
-     "metadata":{"host":"192.168.50.21","port":22,"protocol":"tcp"}},
-    {"resource_key":"deploy:stm32","resource_type":"deploy","display_name":"STM32 flash",
-     "metadata":{"profile_id":"flash-stm32"}}
+     "metadata":{"host":"192.168.50.21","port":22,"protocol":"tcp"}}
   ]
 }
 ```
@@ -72,7 +70,6 @@ request immediately.
 | Resource type | Operations | Notes |
 | --- | --- | --- |
 | serial | `open`, `read` (`size`, `wait_ms` ≤ 5000), `write` (`text`), `close` | Reader thread buffers up to 1 MiB per port; a new session takes over a port from an ended one |
-| deploy | `deploy` (`url`, `sha256`), `status` | Download, verify, run local command; may run detached (`wait=false` → HTTP 202) |
 | ftp | `open`, `list`, `upload`, `download`, `close` | Passive-only control/data flow on a fixed allowlisted port range |
 | sftp | `open`, `list`, `upload`, `download`, `close` | Pinned host key, root confinement and symlink rejection |
 
@@ -87,7 +84,7 @@ even though the session is no longer active.
 
 `POST /api/v1/sessions/{id}/execute?wait=false` returns `202 {"operation_id": …}`.
 Poll `GET /api/v1/sessions/{id}/operations/{operation_id}` until `status` is `completed`, `failed` or
-`timed_out`. The SDK's `submit()` / `wait_operation()` and the web UI's deploy panel do this.
+`timed_out`. The SDK's `submit()` / `wait_operation()` support polling detached Agent operations.
 
 ## Serial WebSocket
 

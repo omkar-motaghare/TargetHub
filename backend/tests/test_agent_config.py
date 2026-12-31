@@ -84,6 +84,7 @@ def test_managed_config_schema_rejects_unmanaged_fields():
         },
         {**DIRECT, "resource_type": "power"},
         {**DIRECT, "resource_type": "serial"},
+        {**DIRECT, "resource_type": "deploy"},
         {**DIRECT, "display_name": " "},
     ]
     for resource in invalid_resources:
@@ -276,14 +277,12 @@ def test_config_rbac_profiles_and_digest_mismatch(tmp_path, monkeypatch):
         )
         assert heartbeat.status_code == 200
         assert heartbeat.json()["profiles"] == [
-            {"profile_id": "flash-stm32", "resource_type": "deploy"},
             {"profile_id": "gdb-local", "resource_type": "tunnel"},
         ]
         state = client.get(
             f"/api/v1/agents/{agent_id}/config", headers=auth(admin_token)
         )
         assert {item["profile_id"] for item in state.json()["profiles"]} == {
-            "flash-stm32",
             "gdb-local",
         }
 

@@ -171,7 +171,6 @@ def _bound_power_target(
         "sftp": "sftp",
         "gdb": "tunnel",
         "network": "network",
-        "deploy": "deploy",
         "jlink": "debugger",
     }
     resolved_resource_type = resource_type or resource_family.get(capability_type, capability_type)
@@ -334,30 +333,6 @@ def test_network_real_exec_through_gateway(monkeypatch):
     result = gateway.execute("s1", "user1", "exec", {"command": "uname -a"})
     assert result["operation"] == "exec"
     assert result["data"]["exit_code"] == 0
-
-
-def test_deployment_real_timeout_through_gateway(monkeypatch):
-    session = FakeSession("s1", "user1", "t1", "deploy", "dep-1", agent_id=None, resource_id=None)
-    target = _bound_power_target(
-        capability_type="deploy",
-        provider_key="dep-1",
-        provider_config={
-            "mode": "real",
-            "controller_url": "http://deploy.local",
-            "target_id": "board-a",
-            "timeout_seconds": 0.5,
-        },
-    )
-
-    def _timeout(*_args, **_kwargs):
-        raise TimeoutError("timed out")
-
-    monkeypatch.setattr("urllib.request.urlopen", _timeout)
-
-    target = _server_hosted(target)
-    gateway, _ = _gateway([session], [target])
-    with pytest.raises(ConflictResource, match="timed out"):
-        gateway.execute("s1", "user1", "status")
 
 
 def test_debugger_real_auth_failure_through_gateway(monkeypatch):

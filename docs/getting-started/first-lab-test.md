@@ -94,7 +94,7 @@ As administrator:
 5. Expand its resources. The current Pi should report:
    - one stable FTDI serial resource;
    - `tunnel:raspberrypi5-ssh`;
-   - USB devices and configured tunnel/deployment resources.
+   - USB devices and configured tunnel resources.
 
 If the Agent is offline:
 

@@ -69,8 +69,6 @@ TargetHub Physical Test Plan (Simple)
 - Keep Agent callback URLs HTTPS-only; do not allow default HTTP callback bypass.
 
 13) Deploy flow
-- Upload artifact in UI.
-- Start deploy from session.
 - Verify checksum and board behavior.
 
 14) Reports and exports

@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 
 from app.api.v1.agents import router as agents_router
-from app.api.v1.artifacts import router as artifacts_router
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.file_transfers import router as file_transfers_router
@@ -37,7 +36,6 @@ api_router.include_router(audit_router)
 api_router.include_router(labs_router)
 api_router.include_router(lab_router)
 api_router.include_router(system_router)
-api_router.include_router(artifacts_router)
 api_router.include_router(health_checks_router)
 api_router.include_router(reports_router)
 api_router.include_router(teams_router)

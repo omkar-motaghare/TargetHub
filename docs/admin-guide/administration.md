@@ -100,21 +100,20 @@ A target has one or more capabilities. Each is backed by one of these:
 
 | Backend | Where it runs | Use for |
 | --- | --- | --- |
-| **Agent hardware** | On an agent host | Serial consoles, deploy/update commands, SSH/Telnet/HTTP/GDB tunnels and reservation-bound FTP/SFTP files. Pick a reported matching resource. |
+| **Agent hardware** | On an agent host | Serial consoles, SSH/Telnet/HTTP/GDB tunnels and reservation-bound FTP/SFTP files. Pick a reported matching resource. |
 | **DD power system (server)** | On the TargetHub server | DD relay endpoints. No agent needed. See [DD power](../power/dd-power.md). |
-| **HTTP bridge (server, JSON config)** | On the TargetHub server | Deploy, debugger and network bridges that implement TargetHub's REST contract. |
+| **HTTP bridge (server, JSON config)** | On the TargetHub server | Debugger and network bridges that implement TargetHub's REST contract. |
 | **Simulated (demo only)** | Server | Demos and training. Refused unless `ALLOW_SIMULATED_PROVIDERS=true`. |
 
-Agent-backed capabilities only reference a resource. The actual device path, destination or update
-command lives in the agent's local configuration, so a compromised server cannot make an agent open
-arbitrary devices or run arbitrary commands.
+Agent-backed capabilities only reference a resource. The actual device path and destination live in
+the Agent's local configuration, so a compromised server cannot make an Agent open arbitrary devices.
 
 Only the **SSH / Telnet / HTTP / GDB tunnel** capability provides end-to-end TCP forwarding. It can
 carry one fixed TCP service configured on the Agent; the Hub never chooses the destination host or port.
 Raw forwarding remains separate from browser SSH/Telnet. Map browser SSH and Telnet capabilities to a
 `tunnel` resource with matching protocol. SSH additionally requires a valid `SHA256:<base64>` pin.
 Never clear a mismatch to restore access; rotate the pin only after verifying the key out of band.
-Deploy the Hub migration and matching Agent runtime before enabling a browser terminal on that Agent.
+Upgrade the Hub and matching Agent runtime before enabling a browser terminal on that Agent.
 
 FTP/SFTP capabilities are Agent-backed only. A file resource's `root`, FTP passive range or SFTP host-key
 pin remains local to the Agent. The Hub never accepts credentials in managed resource metadata.
@@ -144,7 +143,7 @@ platform, agent version and discovered resources.
   host is lost or compromised). A disabled or revoked agent name can be re-enrolled.
 - Offline and back-online transitions are announced to webhooks (`agent.offline`, `agent.online`).
 - **Managed configuration** is an expandable structured editor per Agent. Choose a direct TCP, SSH or Telnet tunnel
-  or a deploy/tunnel profile already reported by that Agent, then save a new immutable version. There is
+  or a tunnel/file-transfer profile already reported by that Agent, then save a new immutable version. There is
   no JSON, command or secret input. SSH requires a host-key fingerprint; local profiles supply protocol
   and pin policy on the Agent. Serial and power are intentionally unavailable.
 - For a browser terminal, map the published SSH/Telnet resource to a target capability and use the
@@ -217,47 +216,6 @@ targethub report --days 30 --csv targets    # also: users, teams, idle, waitlist
 The API is `GET /api/v1/reports/usage?from=<iso>&to=<iso>` (default: the last 30 days, at most 366 days) and
 `GET /api/v1/reports/usage.csv?kind=targets|users|teams|idle|waitlist`. CSV cells that start with `=`, `+`, `-` or
 `@` are prefixed with `'` so that spreadsheets do not run user-supplied text as formulas.
-
-## Firmware artifacts
-
-Users with the *user* or *admin* role can upload firmware images from the **Deploy firmware** panel of a deploy
-session (*Upload a file*, or pick one uploaded earlier), with `POST /api/v1/artifacts`, or with
-`targethub artifact upload`. TargetHub stores each file on the server's disk, records its SHA-256, and
-deploys it by id: the agent receives a signed link that expires after 15 minutes and verifies the checksum
-before flashing. Only the uploader or an admin can delete an artifact.
-
-| Setting (`.env`) | Default | Meaning |
-| --- | --- | --- |
-| `ARTIFACT_DIR` | `artifacts` (`/data/artifacts` in Docker) | Where uploaded files are stored. The Docker stack mounts a named volume `artifacts` here. |
-| `ARTIFACT_MAX_BYTES` | 536870912 (512 MiB) | Largest accepted upload. |
-| `ARTIFACT_URL_TTL_SECONDS` | 900 | Lifetime of the signed download link given to an agent. |
-
-### Storing artifacts in S3 or MinIO
-
-Set `ARTIFACT_STORAGE=s3` to keep new uploads in an S3-compatible bucket instead of on the server's disk,
-so the images survive a rebuilt server and are included in your bucket's own backups.
-
-| Setting (`.env`) | Meaning |
-| --- | --- |
-| `ARTIFACT_STORAGE` | `local` (default) or `s3` |
-| `ARTIFACT_S3_BUCKET` | bucket name (required with `s3`) |
-| `ARTIFACT_S3_PREFIX` | key prefix, default `artifacts/` |
-| `ARTIFACT_S3_ENDPOINT_URL` | only for non-AWS stores such as MinIO or Ceph, for example `https://minio.lab:9000` |
-| `ARTIFACT_S3_REGION` | region, if your store needs one |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | credentials (an instance role works too on AWS) |
-
-The server streams each upload to a temporary file to compute the SHA-256, copies it to the bucket and removes
-the temporary file. Agents still ask TargetHub for the signed link (so the same expiry and checks apply); TargetHub
-answers with a redirect to a five-minute link on the bucket, so firmware bytes do not pass through the server. The
-credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` on the prefix. Each artifact remembers where it
-was stored, so switching the setting later does not break earlier uploads. The bucket stays private; agents never
-need bucket credentials.
-
-`TARGETHUB_PUBLIC_URL` must be an address the **agents** can reach, because the signed link is built from it;
-agents also require HTTPS unless configured with `allow_insecure_http`. `scripts/backup.sh` backs up the
-database only: the artifact files are in the `artifacts` volume, so back that up separately if you need the
-uploaded images. A database restored without the volume keeps the artifact records, but deploying one reports
-that its file is missing and it must be uploaded again.
 
 ## Reservation policy
 

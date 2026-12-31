@@ -235,7 +235,7 @@ it('registers new file-transfer and debugger commands', () => {
   expect(state.commands.has('targethub.debugger')).toBe(true)
 })
 
-it('runs debugger flow with deploy, tunnel and launch configuration', async () => {
+it('runs debugger flow with tunnel and launch configuration', async () => {
   const fs = await import('node:fs/promises') as unknown as { __files: Map<string, string> }
   fs.__files.clear()
 
@@ -251,13 +251,11 @@ it('runs debugger flow with deploy, tunnel and launch configuration', async () =
       if (url.includes('/reservations?status=active')) {
         return new Response(JSON.stringify([{ id: 'r1', target_id: 't1', user_id: 'omkar', status: 'active', ends_at: '2030-01-01T00:00:00Z' }]))
       }
-      if (url.endsWith('/artifacts')) return new Response(JSON.stringify([{ id: 'a1', name: 'fw.bin', size_bytes: 10, description: 'fw' }]))
       if (url.endsWith('/sessions') && method === 'POST') {
         const body = JSON.parse(String(init?.body || '{}'))
-        return new Response(JSON.stringify({ id: body.capability_type === 'deploy' ? 's-deploy' : 's-gdb', target_id: 't1', capability_type: body.capability_type, status: 'active' }))
+        return new Response(JSON.stringify({ id: 's-gdb', target_id: 't1', capability_type: body.capability_type, status: 'active' }))
       }
-      if (url.endsWith('/execute')) return new Response(JSON.stringify({ message: 'ok', data: {} }))
-      if (url.endsWith('/sessions/s-deploy/close') || url.endsWith('/sessions/s-gdb/close')) {
+      if (url.endsWith('/sessions/s-gdb/close')) {
         return new Response(JSON.stringify({ id: 'closed', status: 'closed' }))
       }
       if (url.endsWith('/sessions')) return new Response(JSON.stringify([]))
@@ -276,8 +274,6 @@ it('runs debugger flow with deploy, tunnel and launch configuration', async () =
   activate(context as never)
 
   state.picks.push({ label: 'BOARD-1', id: 'r1' })
-  state.picks.push({ label: 'Deploy from artifact' })
-  state.picks.push({ label: 'fw.bin', id: 'a1' })
   state.inputs.push('${workspaceFolder}/build/firmware.elf')
 
   await state.commands.get('targethub.debugger')?.()
@@ -289,7 +285,7 @@ it('runs debugger flow with deploy, tunnel and launch configuration', async () =
   expect(launch).toContain('"servertype": "external"')
   expect(launch).toContain('"gdbTarget": "127.0.0.1:')
   expect(launch).toContain('"executable": "${workspaceFolder}/build/firmware.elf"')
-  expect(requests.some((entry) => entry.includes('/sessions/s-deploy/close'))).toBe(true)
+  expect(requests.some((entry) => entry.includes('/sessions/s-gdb/close'))).toBe(false)
 })
 
 it('cleans up gdb session when VS Code debug start fails', async () => {
@@ -317,7 +313,6 @@ it('cleans up gdb session when VS Code debug start fails', async () => {
   }
   activate(context as never)
   state.picks.push({ label: 'BOARD-1', id: 'r1' })
-  state.picks.push({ label: 'Skip deploy' })
   state.inputs.push('${workspaceFolder}/build/firmware.elf')
 
   await state.commands.get('targethub.debugger')?.()
@@ -347,7 +342,6 @@ it('rejects malformed launch.json without erasing it', async () => {
   }
   activate(context as never)
   state.picks.push({ label: 'BOARD-1', id: 'r1' })
-  state.picks.push({ label: 'Skip deploy' })
   state.inputs.push('${workspaceFolder}/build/firmware.elf')
 
   await state.commands.get('targethub.debugger')?.()
@@ -376,7 +370,6 @@ it('cleans up on debug termination and extension deactivation', async () => {
   }
   activate(context as never)
   state.picks.push({ label: 'BOARD-1', id: 'r1' })
-  state.picks.push({ label: 'Skip deploy' })
   state.inputs.push('${workspaceFolder}/build/firmware.elf')
   await state.commands.get('targethub.debugger')?.()
 

@@ -1,10 +1,9 @@
 """Real end-to-end run: live uvicorn hub + real agent subprocess.
 
-Serial uses a pty pair (loopback echo thread), power uses a fake sysfs GPIO tree and deploy
-copies a checksummed artifact. Run with: pytest -m e2e backend/tests/e2e
+Serial uses a pty pair (loopback echo thread) and power uses a fake sysfs GPIO tree.
+Run with: pytest -m e2e backend/tests/e2e
 """
 
-import hashlib
 import json
 import os
 import pty
@@ -17,8 +16,6 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
-from functools import partial
-from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
 import httpx
@@ -49,11 +46,6 @@ def wait_until(predicate, timeout: float, message: str, interval: float = 0.2):
     raise AssertionError(f"timed out waiting for: {message}")
 
 
-class QuietHandler(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        return None
-
-
 def tail(path: Path, lines: int = 30) -> str:
     return "\n".join(path.read_text(errors="replace").splitlines()[-lines:]) if path.exists() else ""
 
@@ -68,7 +60,6 @@ class Lab:
         self.api = f"{self.base}/api/v1"
         self.gpio_base = work / "gpio"
         self.gpio_value = self.gpio_base / "gpio17" / "value"
-        self.flashed = work / "flashed.bin"
         self.processes: list[subprocess.Popen] = []
         self.agent: subprocess.Popen | None = None
         self.stop_echo = threading.Event()
@@ -165,15 +156,6 @@ def lab():
     (line_dir / "direction").write_text("in")
     (env.gpio_base / "export").write_text("")
 
-    artifact_dir = work / "artifacts"
-    artifact_dir.mkdir()
-    payload = b"e2e-firmware" * 512
-    (artifact_dir / "fw.bin").write_bytes(payload)
-    artifact_server = HTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(artifact_dir)))
-    threading.Thread(target=artifact_server.serve_forever, daemon=True).start()
-    env.artifact_url = f"http://127.0.0.1:{artifact_server.server_port}/fw.bin"
-    env.artifact_sha = hashlib.sha256(payload).hexdigest()
-
     threading.Thread(target=env.echo_loop, args=(master,), daemon=True).start()
     try:
         env.start_hub()
@@ -184,7 +166,6 @@ def lab():
         raise
     finally:
         env.shutdown()
-        artifact_server.shutdown()
         os.close(master)
         os.close(slave)
         shutil.rmtree(work, ignore_errors=True)
@@ -214,12 +195,6 @@ def agent_config(lab: Lab, token: str) -> dict:
                     "active_low": True, "pulse_seconds": 0.3,
                 },
             },
-            {
-                "resource_key": "deploy:flash",
-                "resource_type": "deploy",
-                "display_name": "Flash by copy",
-                "metadata": {"command": ["cp", "{artifact}", str(lab.flashed)], "allow_http": True},
-            },
         ],
     }
 
@@ -245,17 +220,17 @@ def test_full_lab_flow(lab: Lab):
 
     def agent_online():
         agents = lab.call("GET", "/agents", admin).json()
-        online = [a for a in agents if a["status"] == "online" and len(a["resources"]) >= 3]
+        online = [a for a in agents if a["status"] == "online" and len(a["resources"]) >= 2]
         return online[0] if online else None
 
     agent = wait_until(agent_online, 40, "agent online with resources")
     resources = {r["resource_key"]: r for r in agent["resources"]}
-    assert {"power:relay1", "deploy:flash", lab.serial_path} <= resources.keys()
+    assert {"power:relay1", lab.serial_path} <= resources.keys()
     saved = json.loads((lab.work / "agent.json").read_text())
     assert "enrollment_token" not in saved and saved["credential"]
     assert oct((lab.work / "agent.json").stat().st_mode & 0o777) == "0o600"
 
-    # --- target with serial/power/deploy capabilities mapped to the agent
+    # --- target with serial/power capabilities mapped to the agent
     def capability(name, kind, key, config=None):
         return {"name": name, "capability_type": kind, "agent_id": agent["id"],
                 "resource_id": resources[key]["id"], "provider_key": f"{kind}.e2e",
@@ -266,7 +241,6 @@ def test_full_lab_flow(lab: Lab):
         "capabilities": [
             capability("Console", "serial", lab.serial_path),
             capability("Relay", "power", "power:relay1", {"transport": "agent"}),
-            capability("Flasher", "deploy", "deploy:flash", {"transport": "agent"}),
         ],
     })
     assert target.status_code == 201, target.text
@@ -377,17 +351,6 @@ def test_full_lab_flow(lab: Lab):
     assert cli_run.returncode == 0, cli_run.stderr
     assert json.loads(cli_run.stdout)["data"]["state"] == "off"
     assert lab.gpio_value.read_text() == "1"
-
-    # --- deploy: checksum enforced end to end
-    deploy = open_session("deploy")
-    assert deploy.status_code == 201, deploy.text
-    deploy_id = deploy.json()["id"]
-    bad = execute(deploy_id, "deploy", {"url": lab.artifact_url, "sha256": "0" * 64})
-    assert bad.status_code == 409 and "mismatch" in bad.text
-    assert not lab.flashed.exists()
-    good = execute(deploy_id, "deploy", {"url": lab.artifact_url, "sha256": lab.artifact_sha})
-    assert good.status_code == 200, good.text
-    assert hashlib.sha256(lab.flashed.read_bytes()).hexdigest() == lab.artifact_sha
 
     # --- audit trail and metrics
     audit = lab.call("GET", "/audit", admin)

@@ -87,7 +87,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
   }
 
   const profiles = state?.profiles || agent.profiles || []
-  const availableProfiles = (resourceType: 'tunnel' | 'deploy' | 'ftp' | 'sftp') =>
+  const availableProfiles = (resourceType: 'tunnel' | 'ftp' | 'sftp') =>
     profiles.filter((profile) => profile.resource_type === resourceType)
 
   function validationError(): string | null {
@@ -209,7 +209,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                       className="input"
                       value={resource.resource_type}
                       onChange={(event) => {
-                        const type = event.target.value as 'tunnel' | 'deploy' | 'ftp' | 'sftp'
+                        const type = event.target.value as 'tunnel' | 'ftp' | 'sftp'
                         updateResource(index, {
                           resource_type: type,
                           metadata: type === 'tunnel'
@@ -219,7 +219,6 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                       }}
                     >
                       <option value="tunnel">Tunnel</option>
-                      <option value="deploy">Deploy</option>
                       <option value="ftp">FTP files</option>
                       <option value="sftp">SFTP files</option>
                     </select>
@@ -433,7 +432,7 @@ export default function AdminAgents() {
   }, [targets])
 
   // Network interfaces and raw USB inventory are informational; hide them unless asked.
-  const HARDWARE_TYPES = ['serial', 'deploy', 'tunnel']
+  const HARDWARE_TYPES = ['serial', 'tunnel']
 
   async function handleCreate(event: React.FormEvent): Promise<void> {
     event.preventDefault()
@@ -626,7 +625,7 @@ export default function AdminAgents() {
                       ) : (
                         <tr>
                           <td className="empty" colSpan={4}>
-                            No serial, power or deploy resources reported{showAll ? '' : ' (tick "show" above to see everything discovered)'}
+                            No serial or tunnel resources reported{showAll ? '' : ' (tick "show" above to see everything discovered)'}
                           </td>
                         </tr>
                       )}

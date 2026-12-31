@@ -39,11 +39,6 @@ def _config():
             {"host": "192.168.50.21", "port": 22, "protocol": "tcp"}
         ],
         "allowed_profiles": {
-            "flash-stm32": {
-                "resource_type": "deploy",
-                "command": ["st-flash", "write", "{artifact}", "0x08000000"],
-                "secret": "local-only",
-            },
             "gdb-local": {
                 "resource_type": "tunnel",
                 "host": "127.0.0.1",
@@ -146,12 +141,6 @@ def test_runtime_resolves_only_local_policy_and_preserves_local_secrets(tmp_path
     desired = _managed(
         [
             {
-                "resource_key": "deploy:stm32",
-                "resource_type": "deploy",
-                "display_name": "STM32",
-                "metadata": {"profile_id": "flash-stm32"},
-            },
-            {
                 "resource_key": "tunnel:gdb",
                 "resource_type": "tunnel",
                 "display_name": "GDB",
@@ -165,11 +154,9 @@ def test_runtime_resolves_only_local_policy_and_preserves_local_secrets(tmp_path
     )
     assert router.ready is True
     resolved = runtime.resolve_managed_resources(config)
-    assert resolved[0]["metadata"]["command"][0] == "st-flash"
-    assert resolved[1]["metadata"]["host"] == "127.0.0.1"
+    assert resolved[0]["metadata"]["host"] == "127.0.0.1"
     assert config["credential"] == "agent-credential"
     assert config["config_signing_key"]
-    assert config["allowed_profiles"]["flash-stm32"]["secret"] == "local-only"
     persisted = runtime.load_config(path)
     assert persisted["resources"][0]["resource_key"] == "local:serial"
     assert persisted["allowed_profiles"] == _config()["allowed_profiles"]
@@ -178,12 +165,11 @@ def test_runtime_resolves_only_local_policy_and_preserves_local_secrets(tmp_path
         assert (os.stat(path).st_mode & 0o777) == 0o600
 
     discovered = runtime.discover_resources(config)
-    managed_public = [item for item in discovered if item["resource_key"] == "deploy:stm32"]
-    assert managed_public[0]["metadata"] == {"profile_id": "flash-stm32"}
+    managed_public = [item for item in discovered if item["resource_key"] == "tunnel:gdb"]
+    assert managed_public[0]["metadata"] == {"profile_id": "gdb-local"}
     assert "command" not in repr(discovered)
     assert runtime.summarize_profiles(config) == [
-        {"profile_id": "flash-stm32", "resource_type": "deploy"},
-        {"profile_id": "gdb-local", "resource_type": "tunnel"},
+        {"profile_id": "gdb-local", "resource_type": "tunnel"}
     ]
 
 
@@ -228,7 +214,7 @@ def test_runtime_rejects_unapproved_destination_profile_and_collision(tmp_path, 
             }
         ]
     )
-    with pytest.raises(runtime.ManagedConfigValidationError, match="locally approved"):
+    with pytest.raises(runtime.ManagedConfigValidationError, match="Unsupported centrally managed"):
         runtime.resolve_managed_resources(config, unknown)
 
     collision = _managed(
@@ -247,6 +233,95 @@ def test_runtime_rejects_unapproved_destination_profile_and_collision(tmp_path, 
     )
     with pytest.raises(runtime.ManagedConfigValidationError, match="collides"):
         runtime.resolve_managed_resources(config, collision)
+
+
+def test_runtime_migrates_legacy_deploy_resources_and_managed_markers(
+    tmp_path, monkeypatch
+):
+    runtime = _load_runtime()
+    config = _config()
+    legacy_managed = _managed(
+        [
+            {
+                "resource_key": "tunnel:board-ssh",
+                "resource_type": "tunnel",
+                "display_name": "Board SSH",
+                "metadata": {
+                    "host": "192.168.50.21",
+                    "port": 22,
+                    "protocol": "tcp",
+                },
+            },
+            {
+                "resource_key": "deploy:legacy",
+                "resource_type": "deploy",
+                "display_name": "Legacy deploy",
+                "metadata": {"profile_id": "legacy"},
+            },
+        ]
+    )
+    config["resources"].append(
+        {
+            "resource_key": "deploy:local",
+            "resource_type": "deploy",
+            "display_name": "Local deploy",
+            "metadata": {},
+        }
+    )
+    config["allowed_profiles"]["legacy-deploy"] = {
+        "resource_type": "deploy",
+        "command": ["legacy-deploy"],
+    }
+    config["managed_config"] = legacy_managed
+    config["managed_applied_version"] = 7
+    config["managed_applied_digest"] = runtime._config_digest(legacy_managed)
+    path = tmp_path / "agent.json"
+    runtime.save_config(path, config)
+    paths = runtime._managed_paths(path)
+    runtime._write_secure_json(
+        paths["active"],
+        {
+            "version": config["managed_applied_version"],
+            "digest": config["managed_applied_digest"],
+        },
+    )
+    runtime._write_secure_json(
+        paths["candidate"],
+        config,
+    )
+    runtime._write_secure_json(
+        paths["journal"],
+        {
+            "state": "pending",
+            "old_version": 6,
+            "old_digest": "previous",
+            "new_version": 7,
+            "new_digest": config["managed_applied_digest"],
+        },
+    )
+    reports = []
+    monkeypatch.setattr(
+        runtime,
+        "report_managed_apply",
+        lambda *_args, **kwargs: reports.append(kwargs) or {"status": "applied"},
+    )
+
+    migrated = runtime.load_config(path)
+    assert all(
+        item["resource_type"] != "deploy"
+        for item in migrated["resources"] + migrated["managed_config"]["resources"]
+    )
+    assert "legacy-deploy" not in migrated["allowed_profiles"]
+    assert runtime.reconcile_managed_config(migrated, path, request_timeout=1) is True
+    assert runtime.resolve_managed_resources(migrated)[0]["resource_key"] == (
+        "tunnel:board-ssh"
+    )
+    assert not paths["journal"].exists()
+    assert runtime._config_active_version(path) == 7
+    assert runtime.load_config(path)["managed_applied_digest"] == runtime._config_digest(
+        migrated["managed_config"]
+    )
+    assert reports[-1]["request_timeout"] == 1
 
 
 def test_runtime_allows_centrally_managed_private_tunnel_without_local_json(monkeypatch):
