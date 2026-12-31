@@ -285,30 +285,6 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                       <option value="file-transfer">File transfer</option>
                     </select>
                   </label>
-                  {resource.resource_type !== 'tunnel' && (
-                    <>
-                      <label>
-                        File transfer protocol
-                        <select
-                          className="input"
-                          value={resource.resource_type}
-                          onChange={(event) => {
-                            const type = event.target.value as 'ftp' | 'sftp'
-                            updateResource(index, {
-                              resource_type: type,
-                              metadata: newFileMetadata(type),
-                            } as Partial<AgentManagedResource>)
-                          }}
-                        >
-                          <option value="ftp">FTP</option>
-                          <option value="sftp">SFTP</option>
-                        </select>
-                      </label>
-                      <p className="muted small">
-                        Configure the board endpoint here. Login credentials are entered by the user when the file session opens.
-                      </p>
-                    </>
-                  )}
                   <label>
                     Resource name
                     <input
@@ -318,6 +294,30 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                       onChange={(event) => updateResource(index, { display_name: event.target.value })}
                     />
                   </label>
+                  {resource.resource_type !== 'tunnel' && (
+                    <label>
+                      File transfer protocol
+                      <select
+                        className="input"
+                        value={resource.resource_type}
+                        onChange={(event) => {
+                          const type = event.target.value as 'ftp' | 'sftp'
+                          updateResource(index, {
+                            resource_type: type,
+                            metadata: newFileMetadata(type),
+                          } as Partial<AgentManagedResource>)
+                        }}
+                      >
+                        <option value="ftp">FTP</option>
+                        <option value="sftp">SFTP</option>
+                      </select>
+                    </label>
+                  )}
+                  {resource.resource_type !== 'tunnel' && (
+                    <p className="muted small agent-config-note">
+                      Configure the board endpoint here. Login credentials are entered by the user when the file session opens.
+                    </p>
+                  )}
                   {resource.resource_type === 'tunnel' && (
                     <label>
                       Tunnel mode

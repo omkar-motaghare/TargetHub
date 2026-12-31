@@ -823,7 +823,7 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 .agent-config-resources { display: grid; gap: 0.75rem; }
 .agent-config-resource {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 0.6rem;
 	border: 1px solid var(--line);
 	border-radius: 6px;
@@ -831,7 +831,19 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
 }
 .agent-config-resource legend { padding: 0 0.25rem; font-size: 0.8rem; font-weight: 700; }
 .agent-config-resource label { display: grid; gap: 0.25rem; color: var(--muted); font-size: 0.8rem; }
-.agent-config-resource .button { align-self: end; }
+.agent-config-resource > .agent-config-note,
+.agent-config-resource > p { grid-column: 1 / -1; margin: 0; }
+.agent-config-resource > .button { align-self: end; justify-self: start; }
+.agent-config-advanced { grid-column: 1 / -1; }
+.agent-config-advanced summary { margin-bottom: 0.6rem; }
+.agent-config-advanced[open] {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.6rem;
+}
+.agent-config-advanced[open] > summary,
+.agent-config-advanced[open] > p { grid-column: 1 / -1; margin: 0; }
+.agent-config-advanced[open] > summary { margin-bottom: 0; }
 .inline-status { display: flex; gap: 1rem; justify-content: space-between; flex-wrap: wrap; }
 .form-error { color: var(--danger); margin: 0; }
 .tile-details dd { margin: 0; overflow-wrap: anywhere; }
@@ -1020,5 +1032,19 @@ label.inline, .inline { display: inline-flex; align-items: center; gap: 0.4rem; 
   .file-transfer-wide,
   .file-transfer-actions {
     grid-column: auto;
+  }
+}
+
+@media (max-width: 900px) {
+  .agent-config-resource,
+  .agent-config-advanced[open] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .agent-config-resource,
+  .agent-config-advanced[open] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
