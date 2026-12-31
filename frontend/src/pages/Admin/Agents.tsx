@@ -200,6 +200,7 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                 : null
               const profileMetadata = 'profile_id' in resource.metadata ? resource.metadata : null
               const profilesForType = availableProfiles(resource.resource_type)
+              const resourceCategory = resource.resource_type === 'tunnel' ? 'tunnel' : 'file-transfer'
               return (
                 <fieldset className="agent-config-resource" key={index}>
                   <legend>Managed resource {index + 1}</legend>
@@ -207,9 +208,9 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                     Type
                     <select
                       className="input"
-                      value={resource.resource_type}
+                      value={resourceCategory}
                       onChange={(event) => {
-                        const type = event.target.value as 'tunnel' | 'ftp' | 'sftp'
+                        const type = event.target.value === 'tunnel' ? 'tunnel' : 'ftp'
                         updateResource(index, {
                           resource_type: type,
                           metadata: type === 'tunnel'
@@ -219,10 +220,27 @@ function AgentManagedConfigEditor({ agent }: { agent: Agent }) {
                       }}
                     >
                       <option value="tunnel">Tunnel</option>
-                      <option value="ftp">FTP files</option>
-                      <option value="sftp">SFTP files</option>
+                      <option value="file-transfer">File transfer</option>
                     </select>
                   </label>
+                  {resource.resource_type !== 'tunnel' && (
+                    <label>
+                      File transfer protocol
+                      <select
+                        className="input"
+                        value={resource.resource_type}
+                        onChange={(event) =>
+                          updateResource(index, {
+                            resource_type: event.target.value as 'ftp' | 'sftp',
+                            metadata: { profile_id: '' },
+                          })
+                        }
+                      >
+                        <option value="ftp">FTP</option>
+                        <option value="sftp">SFTP</option>
+                      </select>
+                    </label>
+                  )}
                   <label>
                     Resource key
                     <input

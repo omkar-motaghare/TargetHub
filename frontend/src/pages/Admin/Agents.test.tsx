@@ -130,6 +130,47 @@ describe('Admin Agents managed configuration', () => {
     expect(input).toHaveFocus()
   })
 
+  it('uses one file transfer type with an FTP or SFTP protocol selector', async () => {
+    const profiles = [
+      { profile_id: 'board-sftp', resource_type: 'sftp' as const },
+    ]
+    vi.mocked(api.listAgents).mockResolvedValue([{ ...agent, profiles }])
+    vi.mocked(api.getAgentConfig).mockResolvedValue(state({ profiles }))
+    vi.mocked(api.publishAgentConfig).mockResolvedValue(state({
+      desired_version: 1,
+      profiles,
+      config: {
+        schema_version: 1,
+        resources: [{
+          resource_key: 'sftp:board-files',
+          resource_type: 'sftp',
+          display_name: 'Board files',
+          metadata: { profile_id: 'board-sftp' },
+        }],
+      },
+    }))
+    render(<AdminAgents />)
+    await screen.findByText('Desired version 0')
+    fireEvent.click(screen.getByRole('button', { name: 'Add managed resource' }))
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'file-transfer' } })
+
+    expect(screen.getByRole('option', { name: 'File transfer' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'FTP files' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('File transfer protocol')).toHaveValue('ftp')
+    fireEvent.change(screen.getByLabelText('File transfer protocol'), { target: { value: 'sftp' } })
+    fireEvent.change(screen.getByLabelText('Resource key'), { target: { value: 'sftp:board-files' } })
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Board files' } })
+    fireEvent.change(screen.getByLabelText('Local profile'), { target: { value: 'board-sftp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save version' }))
+
+    await waitFor(() => expect(api.publishAgentConfig).toHaveBeenCalled())
+    const published = vi.mocked(api.publishAgentConfig).mock.calls[0][2]
+    expect(published.resources[0]).toMatchObject({
+      resource_type: 'sftp',
+      metadata: { profile_id: 'board-sftp' },
+    })
+  })
+
   it('blocks an unavailable profile', async () => {
     vi.mocked(api.getAgentConfig).mockResolvedValue(state({
       desired_version: 1,
