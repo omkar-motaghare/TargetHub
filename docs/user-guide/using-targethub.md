@@ -31,8 +31,9 @@ The **Targets** page shows every board with a live state:
 - **Ending soon**: the current reservation ends within the warning window.
 - **Maintenance** / **Retired**: an admin has taken it out of service (the reason is shown).
 
-Filter by **tag** (for example `stm32`, `rack-2`, `nightly`) or by state. Each card lists its capabilities
-(serial, power, tunnels and file transfer). A capability marked *simulated* has no real hardware behind it.
+Filter by **tag** (for example `stm32`, `rack-2`, `nightly`) or by state. Each card lists its configured
+capabilities (serial, power, tunnels and file transfer) and whether they run through an Agent or a
+server-side controller.
 
 ## Teams
 

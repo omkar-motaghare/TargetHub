@@ -23,7 +23,7 @@ TargetHub is an internal embedded-lab orchestration platform for sharing physica
 | Targets | Responsive target tiles with status, vendor/model, lab/location, team restriction, capabilities and direct reservation actions |
 | Sessions | Reservation-bound and capability-bound exclusive access |
 | Serial | Browser WebSocket console, buffering, transcript download and transcript search |
-| Power | DD Endpoint Control API; simulated mode is available only for demonstrations |
+| Power | DD Endpoint Control API with explicit controller configuration |
 | Network/debug | Browser SSH/Telnet xterm sessions plus separate raw SSH, Telnet, HTTP and GDB CLI tunnels; optional OpenOCD/J-Link helper startup |
 | Agents | Linux, Raspberry Pi and Windows agents with outbound-only communication |
 | Administration | Admin/user/viewer roles, invite-only self-registration, teams, audit, health checks, notifications, reports and API tokens |

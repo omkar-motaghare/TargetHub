@@ -71,7 +71,6 @@ const MODE_LABELS: Record<string, string> = {
   agent: 'via Agent',
   dd: 'DD power',
   http: 'HTTP controller',
-  simulated: 'simulated',
   serial: 'server port',
   unconfigured: 'not configured',
   invalid: 'invalid config',

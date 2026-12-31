@@ -151,7 +151,7 @@ def _service(
 
 def test_execute_serial_enqueues_allowlisted_operation_and_waits_for_result():
     session = FakeSession(id="s1", capability_type="serial", agent_id="a1", resource_id="r1")
-    resource = FakeResource(id="r1", agent_id="a1", resource_key="sim://uart0")
+    resource = FakeResource(id="r1", agent_id="a1", resource_key="/dev/ttyUSB0")
     service, operation_repo = _service(session, resource, auto_complete=True)
 
     result = service.execute_serial(
@@ -165,12 +165,12 @@ def test_execute_serial_enqueues_allowlisted_operation_and_waits_for_result():
     stored = next(iter(operation_repo.items.values()))
     assert stored.operation == "write"
     assert stored.params == {"text": "hello"}
-    assert stored.resource_key == "sim://uart0"
+    assert stored.resource_key == "/dev/ttyUSB0"
 
 
 def test_execute_serial_rejects_non_allowlisted_operation():
     session = FakeSession(id="s1", capability_type="serial", agent_id="a1", resource_id="r1")
-    resource = FakeResource(id="r1", agent_id="a1", resource_key="sim://uart0")
+    resource = FakeResource(id="r1", agent_id="a1", resource_key="/dev/ttyUSB0")
     service, _repo = _service(session, resource, auto_complete=True)
 
     with pytest.raises(ConflictResource, match="not supported"):
@@ -179,7 +179,7 @@ def test_execute_serial_rejects_non_allowlisted_operation():
 
 def test_execute_serial_times_out_with_clear_disconnect_error():
     session = FakeSession(id="s1", capability_type="serial", agent_id="a1", resource_id="r1")
-    resource = FakeResource(id="r1", agent_id="a1", resource_key="sim://uart0")
+    resource = FakeResource(id="r1", agent_id="a1", resource_key="/dev/ttyUSB0")
     service, operation_repo = _service(session, resource, auto_complete=False, timeout_seconds=0.2)
 
     with pytest.raises(ConflictResource, match="offline or disconnected"):
@@ -202,7 +202,7 @@ def test_poll_for_agent_cancels_operation_if_session_expired():
         resource_id="r1",
         expires_at=datetime.now(UTC) - timedelta(seconds=1),
     )
-    resource = FakeResource(id="r1", agent_id="a1", resource_key="sim://uart0")
+    resource = FakeResource(id="r1", agent_id="a1", resource_key="/dev/ttyUSB0")
     service, operation_repo = _service(expired_session, resource, auto_complete=False)
 
     pending = AgentOperation(
@@ -231,7 +231,7 @@ def test_poll_for_agent_cancels_operation_if_session_closed():
         resource_id="r1",
         status="closed",
     )
-    resource = FakeResource(id="r1", agent_id="a1", resource_key="sim://uart0")
+    resource = FakeResource(id="r1", agent_id="a1", resource_key="/dev/ttyUSB0")
     service, operation_repo = _service(closed_session, resource, auto_complete=False)
 
     pending = AgentOperation(
@@ -254,7 +254,7 @@ def test_poll_for_agent_cancels_operation_if_session_closed():
 
 def test_complete_for_agent_rejects_foreign_agent():
     session = FakeSession(id="s1", capability_type="serial", agent_id="a1", resource_id="r1")
-    resource = FakeResource(id="r1", agent_id="a1", resource_key="sim://uart0")
+    resource = FakeResource(id="r1", agent_id="a1", resource_key="/dev/ttyUSB0")
     service, operation_repo = _service(session, resource, auto_complete=False)
 
     pending = AgentOperation(

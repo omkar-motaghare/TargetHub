@@ -11,9 +11,8 @@ from typing import Any
 
 from app.providers.base import ProviderOperationResult, TargetProvider
 
-DEBUGGER_MODE_SIMULATED = "simulated"
 DEBUGGER_MODE_REAL = "real"
-DEBUGGER_ALLOWED_MODES = {DEBUGGER_MODE_SIMULATED, DEBUGGER_MODE_REAL}
+DEBUGGER_ALLOWED_MODES = {DEBUGGER_MODE_REAL}
 DEBUGGER_ALLOWED_AUTH_TYPES = {"none", "bearer"}
 ENV_NAME_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 PROBE_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -30,7 +29,9 @@ def _as_float(value: object, *, name: str, minimum: float, maximum: float) -> fl
 
 
 def _as_mode(value: object) -> str:
-    candidate = str(value or DEBUGGER_MODE_SIMULATED).strip().lower()
+    candidate = str(value or "").strip().lower()
+    if candidate == "simulated":
+        raise ValueError("simulated debugger providers are no longer supported")
     if candidate not in DEBUGGER_ALLOWED_MODES:
         allowed = ", ".join(sorted(DEBUGGER_ALLOWED_MODES))
         raise ValueError(f"debugger provider mode must be one of: {allowed}")
@@ -69,7 +70,7 @@ def _as_bool(value: object, *, default: bool) -> bool:
 class DebuggerProviderConfig:
     provider_key: str
     provider_config: dict[str, Any] = field(default_factory=dict)
-    mode: str = DEBUGGER_MODE_SIMULATED
+    mode: str = DEBUGGER_MODE_REAL
     controller_url: str | None = None
     probe_id: str | None = None
     timeout_seconds: float = 8.0
@@ -90,14 +91,6 @@ def build_debugger_provider_config(
         minimum=0.2,
         maximum=120.0,
     )
-
-    if mode == DEBUGGER_MODE_SIMULATED:
-        return DebuggerProviderConfig(
-            provider_key=provider_key,
-            provider_config=cfg,
-            mode=mode,
-            timeout_seconds=timeout_seconds,
-        )
 
     controller_url = str(cfg.get("controller_url", "")).strip()
     if not controller_url:
@@ -133,15 +126,13 @@ def build_debugger_provider_config(
 class DebuggerProvider(TargetProvider):
     """Debugger provider (J-Link / Cortex-Debug style) with attach/halt/resume/reset.
 
-    Simulated by default. Real mode sends actions to a debugger-controller API:
+    Real mode sends actions to a debugger-controller API:
 
     - `GET  {controller_url}/v1/probes/{probe_id}/status`
     - `POST {controller_url}/v1/probes/{probe_id}/attach|detach|halt|resume|reset`
     """
 
     capability_type = "jlink"
-
-    _state: dict[str, dict[str, Any]] = {}
 
     def __init__(self, config: DebuggerProviderConfig) -> None:
         self.config = config
@@ -161,11 +152,6 @@ class DebuggerProvider(TargetProvider):
         if self._is_real():
             payload["probe_id"] = self.config.probe_id
         return payload
-
-    def _dev(self) -> dict[str, Any]:
-        return self._state.setdefault(
-            self.provider_key, {"attached": False, "core": "running"}
-        )
 
     def _build_headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -233,37 +219,12 @@ class DebuggerProvider(TargetProvider):
         return ProviderOperationResult(True, f"Debugger {operation} completed", {**self._base_metadata(), **data})
 
     def health_check(self) -> ProviderOperationResult:
-        if self._is_real():
-            status = self._real_action("status")
-            if not status.success:
-                return ProviderOperationResult(False, status.message, self._base_metadata())
-            return ProviderOperationResult(True, "Debugger provider is available", status.data)
-        return ProviderOperationResult(
-            True, "Debugger provider is available", {**self._base_metadata(), **self._dev()}
-        )
+        status = self._real_action("status")
+        if not status.success:
+            return ProviderOperationResult(False, status.message, self._base_metadata())
+        return ProviderOperationResult(True, "Debugger provider is available", status.data)
 
     def execute(self, operation, params=None):
-        if self._is_real() and operation in {"status", "attach", "detach", "halt", "resume", "reset"}:
+        if operation in {"status", "attach", "detach", "halt", "resume", "reset"}:
             return self._real_action(operation)
-
-        dev = self._dev()
-        if operation == "status":
-            return ProviderOperationResult(True, "Debugger status", dict(dev))
-        if operation == "attach":
-            dev["attached"] = True
-            return ProviderOperationResult(True, "Debug probe attached", dict(dev))
-        if operation == "detach":
-            dev["attached"] = False
-            return ProviderOperationResult(True, "Debug probe detached", dict(dev))
-        if operation in {"halt", "resume", "reset"}:
-            if not dev["attached"]:
-                return ProviderOperationResult(False, "Attach the debugger before issuing core operations")
-            if operation == "halt":
-                dev["core"] = "halted"
-                return ProviderOperationResult(True, "Core halted", dict(dev))
-            if operation == "resume":
-                dev["core"] = "running"
-                return ProviderOperationResult(True, "Core resumed", dict(dev))
-            dev["core"] = "running"
-            return ProviderOperationResult(True, "Core reset", dict(dev))
         return super().execute(operation, params)

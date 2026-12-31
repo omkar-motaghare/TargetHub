@@ -50,7 +50,7 @@ _FIELDS = (
 
 
 def _with_execution_labels(value: Any) -> Any:
-    """Add hosting (agent/server) and mode (agent/dd/http/simulated/...) derived fields."""
+    """Add hosting (agent/server) and mode (agent/dd/http/...) derived fields."""
     from app.providers import registry
 
     if isinstance(value, dict):
@@ -63,11 +63,6 @@ def _with_execution_labels(value: Any) -> Any:
         mode = registry.provider_mode(capability_type, data.get("provider_config") or {}, agent_backed)
     except ValueError:
         mode = "invalid"
-    resource = getattr(value, "resource", None) if not isinstance(value, dict) else None
-    if mode == "agent" and resource is not None:
-        metadata = getattr(resource, "resource_metadata", None) or {}
-        if metadata.get("simulated") or str(getattr(resource, "resource_key", "")).startswith("sim://"):
-            mode = "simulated"
     data["hosting"] = "agent" if agent_backed else "server"
     data["mode"] = mode
     return data

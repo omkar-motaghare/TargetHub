@@ -110,10 +110,9 @@ Other changes to expect:
 
 - **Everyone signs in again once.** Sessions now use 15-minute access tokens with rotating refresh tokens.
   CI should switch from passwords to personal API tokens (`thp_…`).
-- **Simulated providers are off in production.** A capability without a real backend (no agent resource,
-  no DD/HTTP driver) is refused instead of silently faking power or serial. Edit such targets in
-  **Admin → Targets** and choose *Agent hardware* or *DD power system*. For demo
-  servers set `ALLOW_SIMULATED_PROVIDERS=true`.
+- **Providers must have a real backend.** A capability without an Agent resource, DD driver or
+  supported custom/HTTP bridge is refused. Edit such targets in **Admin → Targets** and choose
+  *Agent hardware*, *DD power system*, or a configured real bridge.
 - `provider_config.transport = "agent"` is no longer needed. Agent-backed capabilities are detected from
   their agent/resource binding.
 - **Roles:** existing users keep *admin* or *user*; the new *viewer* role is read-only.

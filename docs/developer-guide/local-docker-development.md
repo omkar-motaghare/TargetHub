@@ -35,8 +35,8 @@ export SECRET_KEY=dev-secret-key-that-is-long-enough ENVIRONMENT=development ADM
 cd ../frontend && npm ci && npm run dev            # http://localhost:5173, proxies /api to :8000
 ```
 
-`ENVIRONMENT=development` enables simulated providers. Start the [demo lab](../development/simulators.md)
-for realistic hardware without boards.
+Start the [controller-mock demo lab](../development/simulators.md) to exercise the real DD and Agent
+code paths without physical boards.
 
 ## Tests
 

@@ -33,7 +33,6 @@
 - [ ] `.env` readable only by the operator account and backed up securely (it holds `SECRET_KEY` and the DB password).
 - [ ] Database not published outside the host (default compose does not publish it).
 - [ ] `/metrics` scraped with `METRICS_TOKEN` from the internal network only.
-- [ ] `ALLOW_SIMULATED_PROVIDERS` unset in production.
 - [ ] Few admins; normal work done with *user* accounts; *viewer* for read-only stakeholders.
 - [ ] CI uses dedicated accounts with expiring API tokens.
 - [ ] Backups encrypted and stored off the host (they contain password and credential hashes).

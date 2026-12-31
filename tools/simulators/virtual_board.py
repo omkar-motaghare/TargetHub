@@ -15,8 +15,8 @@ that the TargetHub Agent can expose as a serial resource. The board:
   python virtual_board.py --link /tmp/ttyVBOARD0 --dd-url http://localhost:5003 \\
       --hub-mac AA:BB:CC:DD:EE:FF --node 1 --endpoint 2
 
-On Windows use the Agent's built-in ``sim://`` serial resources instead, or a
-com0com virtual null-modem pair.
+On Windows, use a virtual COM-port pair and configure the resulting real COM path
+as an Agent serial resource.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import urllib.parse
 import urllib.request
 
 if sys.platform.startswith("win"):  # pragma: no cover
-    sys.exit("virtual_board.py needs a POSIX pty; on Windows use sim:// resources or com0com")
+    sys.exit("virtual_board.py needs a POSIX pty; use a virtual COM-port pair on Windows")
 
 import pty
 import tty

@@ -184,9 +184,9 @@ def test_runtime_operation_poll_and_complete_protocol():
                                 "id": "op-1",
                                 "session_id": "session-1",
                                 "resource_id": "resource-1",
-                                "resource_key": "sim://uart0",
+                                "resource_key": "/dev/ttyUSB0",
                                 "resource_type": "serial",
-                                "resource_metadata": {"simulated": True},
+                                "resource_metadata": {"path": "/dev/ttyUSB0", "baudrate": 115200},
                                 "operation": "read",
                                 "params": {"size": 8},
                                 "requested_at": "2026-01-01T00:00:00Z",
@@ -244,34 +244,6 @@ def test_runtime_operation_poll_and_complete_protocol():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
-
-
-def test_serial_runtime_simulated_transport_roundtrip():
-    runtime = _load_runtime_module()
-    serial_runtime = runtime.SerialRuntime()
-    payload = {
-        "session_id": "s1",
-        "resource_id": "r1",
-        "resource_key": "sim://uart0",
-        "resource_type": "serial",
-        "resource_metadata": {"simulated": True},
-    }
-
-    opened = serial_runtime.execute({**payload, "operation": "open", "params": {}})
-    assert opened["success"] is True
-
-    wrote = serial_runtime.execute(
-        {**payload, "operation": "write", "params": {"text": "hello"}}
-    )
-    assert wrote["success"] is True
-    assert wrote["data"]["bytes_written"] == 5
-
-    read = serial_runtime.execute({**payload, "operation": "read", "params": {"size": 4096}})
-    assert read["success"] is True
-    assert "hello" in read["data"]["data_text"]
-
-    closed = serial_runtime.execute({**payload, "operation": "close", "params": {}})
-    assert closed["success"] is True
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")

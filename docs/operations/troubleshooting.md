@@ -40,7 +40,7 @@ Start with `docker compose ps` and `docker compose logs --tail=200 api`. Every A
 | "DD API key is missing or was rejected" | The variable named in `api_key_env` is not set in `.env`, or the key is wrong. Then `docker compose up -d`. |
 | "accepted; device has not confirmed yet" | DD published the command but the node did not report back in `confirm_timeout_seconds`. Check the node is connected in DD; increase the timeout for slow relays. |
 | "emergency lock" (423) | Clear the emergency on the DD system. TargetHub never overrides it. |
-| "simulated mode, which is disabled on this server" | The capability has no real backend. Configure DD/HTTP/agent, or set `ALLOW_SIMULATED_PROVIDERS=true` on demo servers only. |
+| "no real backend configured" | Configure a real Agent binding, DD controller, or supported HTTP/custom provider. |
 
 ## Console
 

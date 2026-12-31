@@ -125,7 +125,7 @@ def load_config(path: Path) -> dict:
     config = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(config, dict):
         raise RuntimeError("Agent config must be a JSON object")
-    _migrate_legacy_deploy_state(config, path)
+    _migrate_removed_resource_state(config, path)
     return config
 
 
@@ -314,7 +314,17 @@ def _load_managed_json(path: Path) -> dict | None:
     return value
 
 
-def _scrub_legacy_deploy_resources(config: dict) -> tuple[bool, dict[tuple[int, str], str]]:
+def _removed_resource(item: dict) -> bool:
+    metadata = item.get("metadata")
+    return (
+        item.get("resource_type") == "deploy"
+        or str(item.get("resource_key", "")).startswith("sim://")
+        or isinstance(metadata, dict)
+        and metadata.get("simulated") is True
+    )
+
+
+def _scrub_removed_resources(config: dict) -> tuple[bool, dict[tuple[int, str], str]]:
     changed = False
     digest_rewrites: dict[tuple[int, str], str] = {}
 
@@ -323,7 +333,7 @@ def _scrub_legacy_deploy_resources(config: dict) -> tuple[bool, dict[tuple[int, 
         cleaned = [
             item
             for item in resources
-            if not (isinstance(item, dict) and item.get("resource_type") == "deploy")
+            if not (isinstance(item, dict) and _removed_resource(item))
         ]
         if len(cleaned) != len(resources):
             config["resources"] = cleaned
@@ -349,7 +359,7 @@ def _scrub_legacy_deploy_resources(config: dict) -> tuple[bool, dict[tuple[int, 
     cleaned = [
         item
         for item in resources
-        if not (isinstance(item, dict) and item.get("resource_type") == "deploy")
+        if not (isinstance(item, dict) and _removed_resource(item))
     ]
     if len(cleaned) == len(resources):
         return changed, digest_rewrites
@@ -384,9 +394,9 @@ def _rewrite_legacy_digest(
     return False
 
 
-def _migrate_legacy_deploy_state(config: dict, config_path: Path) -> None:
+def _migrate_removed_resource_state(config: dict, config_path: Path) -> None:
     paths = _managed_paths(config_path)
-    changed, rewrites = _scrub_legacy_deploy_resources(config)
+    changed, rewrites = _scrub_removed_resources(config)
     journal = _load_managed_json(paths["journal"])
 
     if journal is not None:
@@ -394,7 +404,7 @@ def _migrate_legacy_deploy_state(config: dict, config_path: Path) -> None:
             state = _load_managed_json(paths[key])
             if state is None:
                 continue
-            state_changed, state_rewrites = _scrub_legacy_deploy_resources(state)
+            state_changed, state_rewrites = _scrub_removed_resources(state)
             rewrites.update(state_rewrites)
             if state_changed:
                 save_config(paths[key], state)
@@ -463,6 +473,8 @@ def validate_managed_config(value: object) -> dict:
             or len(display_name) > 255
         ):
             raise ManagedConfigValidationError("Managed resource names must be nonblank")
+        if _removed_resource(resource):
+            raise ManagedConfigValidationError("Managed resource uses a removed resource type")
         if resource_key in keys:
             raise ManagedConfigValidationError("Managed resource keys must be unique")
         keys.add(resource_key)
@@ -1032,7 +1044,7 @@ def discover_resources(config: dict) -> list[dict]:
         resources.extend(discover_usb_devices(hostname))
 
     for item in config.get("resources", []):
-        if item.get("resource_type", "custom") == "deploy":
+        if _removed_resource(item):
             continue
         resources.append(
             {
@@ -1636,77 +1648,14 @@ def open_serial_port(path: str, baudrate: int):
     return _PosixPort(path, baudrate)
 
 
-class VirtualBoard:
-    """Built-in simulated target for ``sim://`` serial resources.
-
-    Behaves like a small embedded board: prints a boot log, offers a shell
-    prompt and answers a few commands, so the full console path can be
-    exercised on any OS without hardware.
-    """
-
-    PROMPT = "board> "
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.booted_at = time.monotonic()
-        self._line = ""
-
-    def boot_banner(self) -> str:
-        return (
-            "\r\n[    0.000000] TargetHub virtual board booting\r\n"
-            f"[    0.010000] Machine model: {self.name}\r\n"
-            "[    0.120000] console: ttyS0 ready\r\n"
-            "[simulated] serial console ready\r\n"
-            f"{self.PROMPT}"
-        )
-
-    def feed(self, text: str) -> str:
-        output = []
-        for char in text:
-            if char in "\r\n":
-                command = self._line.strip()
-                self._line = ""
-                output.append("\r\n")
-                if command:
-                    output.append(self._respond(command))
-                output.append(self.PROMPT)
-            elif char in "\x7f\b":
-                if self._line:
-                    self._line = self._line[:-1]
-                    output.append("\b \b")
-            elif char == "\x03":
-                self._line = ""
-                output.append(f"^C\r\n{self.PROMPT}")
-            else:
-                self._line += char
-                output.append(char)
-        return "".join(output)
-
-    def _respond(self, command: str) -> str:
-        name, _, rest = command.partition(" ")
-        if name == "help":
-            return "commands: help, version, uptime, echo <text>, reboot\r\n"
-        if name == "version":
-            return f"TargetHub virtual board {AGENT_VERSION}\r\n"
-        if name == "uptime":
-            return f"up {time.monotonic() - self.booted_at:.1f}s\r\n"
-        if name == "echo":
-            return f"{rest}\r\n"
-        if name == "reboot":
-            self.booted_at = time.monotonic()
-            return "rebooting...\r\n" + self.boot_banner().rstrip(self.PROMPT)
-        return f"{name}: command not found\r\n"
-
-
 class SerialChannel:
     """One open serial device with a background reader feeding a bounded buffer."""
 
-    def __init__(self, resource_id: str, session_id: str, path: str, port=None, board: VirtualBoard | None = None):
+    def __init__(self, resource_id: str, session_id: str, path: str, port=None) -> None:
         self.resource_id = resource_id
         self.session_id = session_id
         self.path = path
         self.port = port
-        self.board = board
         self._buffer = bytearray()
         self.dropped = 0
         self._cond = threading.Condition()
@@ -1714,15 +1663,11 @@ class SerialChannel:
         self._failure: str | None = None
         self.last_activity = time.monotonic()
         self._reader: threading.Thread | None = None
-        if board is not None:
-            self._append(board.boot_banner().encode("utf-8"))
-        elif port is not None:
-            self._reader = threading.Thread(target=self._read_loop, name=f"serial-{path}", daemon=True)
+        if self.port is not None:
+            self._reader = threading.Thread(
+                target=self._read_loop, name=f"serial-{path}", daemon=True
+            )
             self._reader.start()
-
-    @property
-    def simulated(self) -> bool:
-        return self.board is not None
 
     def _append(self, data: bytes) -> None:
         if not data:
@@ -1793,9 +1738,6 @@ class SerialChannel:
 
     def write(self, data: bytes) -> int:
         self.last_activity = time.monotonic()
-        if self.board is not None:
-            self._append(self.board.feed(data.decode("utf-8", errors="replace")).encode("utf-8"))
-            return len(data)
         return self.port.write(data)
 
     def close(self) -> None:
@@ -1820,12 +1762,6 @@ class SerialRuntime:
         # Callable returning the set of device paths this agent may open (None: any path).
         self._allowed_paths = allowed_paths
         self.idle_timeout = idle_timeout
-
-    @staticmethod
-    def _is_simulated(operation_payload: dict) -> bool:
-        resource_key = str(operation_payload.get("resource_key", ""))
-        metadata = operation_payload.get("resource_metadata") or {}
-        return bool(metadata.get("simulated")) or resource_key.startswith("sim://")
 
     @staticmethod
     def _resolve_path(operation_payload: dict) -> str:
@@ -1877,20 +1813,27 @@ class SerialRuntime:
         if not session_id or not resource_id:
             return {"success": False, "message": "Operation is missing session/resource binding"}
 
-        mode = {"mode": "simulated"} if self._is_simulated(operation_payload) else {}
         path = self._resolve_path(operation_payload)
 
         if operation == "open":
-            return self._open(operation_payload, session_id, resource_id, path, mode)
+            return self._open(operation_payload, session_id, resource_id, path)
 
         if operation == "close":
             with self._lock:
                 channel = self._channels.get(resource_id)
                 if channel is None or channel.session_id != session_id:
-                    return {"success": True, "message": "Serial connection already closed", "data": {"path": path, **mode}}
+                    return {
+                        "success": True,
+                        "message": "Serial connection already closed",
+                        "data": {"path": path},
+                    }
                 self._channels.pop(resource_id)
             channel.close()
-            return {"success": True, "message": "Serial connection closed", "data": {"path": path, **mode}}
+            return {
+                "success": True,
+                "message": "Serial connection closed",
+                "data": {"path": path},
+            }
 
         with self._lock:
             channel = self._channels.get(resource_id)
@@ -1913,7 +1856,11 @@ class SerialRuntime:
                 written = channel.write(payload)
             except Exception as exc:  # noqa: BLE001 - surface any transport error
                 return {"success": False, "message": f"Failed to write serial data: {exc}"}
-            return {"success": True, "message": "Serial data written", "data": {"bytes_written": written, "path": path, **mode}}
+            return {
+                "success": True,
+                "message": "Serial data written",
+                "data": {"bytes_written": written, "path": path},
+            }
 
         if operation == "read":
             metadata = operation_payload.get("resource_metadata") or {}
@@ -1932,17 +1879,20 @@ class SerialRuntime:
                     "data_hex": data.hex(),
                     "dropped_bytes": dropped,
                     "path": path,
-                    **mode,
                 },
             }
 
         return {"success": False, "message": f"Unsupported serial operation '{operation}'"}
 
-    def _open(self, payload: dict, session_id: str, resource_id: str, path: str, mode: dict) -> dict:
+    def _open(self, payload: dict, session_id: str, resource_id: str, path: str) -> dict:
         with self._lock:
             existing = self._channels.get(resource_id)
             if existing is not None and existing.session_id == session_id and existing.usable:
-                return {"success": True, "message": "Serial connection already open", "data": {"path": path, **mode}}
+                return {
+                    "success": True,
+                    "message": "Serial connection already open",
+                    "data": {"path": path},
+                }
             if existing is not None:
                 # The hub only dispatches for active sessions, so a different
                 # owner means the previous session ended: take the port over.
@@ -1955,25 +1905,22 @@ class SerialRuntime:
             existing.close()
 
         metadata = payload.get("resource_metadata") or {}
-        if mode:
-            channel = SerialChannel(resource_id, session_id, path, board=VirtualBoard(path))
-        else:
-            if not self._path_allowed(path):
-                return {"success": False, "message": f"Serial path '{path}' is not allowed on this Agent"}
-            try:
-                baudrate = int(metadata.get("baudrate", 115200))
-            except (TypeError, ValueError):
-                baudrate = 115200
-            if baudrate not in SUPPORTED_BAUDRATES:
-                return {"success": False, "message": f"Unsupported baudrate {baudrate}"}
-            try:
-                port = open_serial_port(path, baudrate)
-            except Exception as exc:  # noqa: BLE001 - OSError or pyserial SerialException
-                return {"success": False, "message": f"Failed to open serial connection: {exc}"}
-            channel = SerialChannel(resource_id, session_id, path, port=port)
+        if not self._path_allowed(path):
+            return {"success": False, "message": f"Serial path '{path}' is not allowed on this Agent"}
+        try:
+            baudrate = int(metadata.get("baudrate", 115200))
+        except (TypeError, ValueError):
+            baudrate = 115200
+        if baudrate not in SUPPORTED_BAUDRATES:
+            return {"success": False, "message": f"Unsupported baudrate {baudrate}"}
+        try:
+            port = open_serial_port(path, baudrate)
+        except Exception as exc:  # noqa: BLE001 - OSError or pyserial SerialException
+            return {"success": False, "message": f"Failed to open serial connection: {exc}"}
+        channel = SerialChannel(resource_id, session_id, path, port)
         with self._lock:
             self._channels[resource_id] = channel
-        return {"success": True, "message": "Serial connection opened", "data": {"path": path, **mode}}
+        return {"success": True, "message": "Serial connection opened", "data": {"path": path}}
 
 
 # --------------------------------------------------------------------------- tunnel

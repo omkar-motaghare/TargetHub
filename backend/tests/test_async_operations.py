@@ -24,7 +24,12 @@ from tests.helpers import (
     reserve,
 )
 
-SERIAL = {"resource_key": "sim://uart0", "resource_type": "serial", "display_name": "uart0", "metadata": {"simulated": True}}
+SERIAL = {
+    "resource_key": "/dev/ttyTEST0",
+    "resource_type": "serial",
+    "display_name": "ttyTEST0",
+    "metadata": {"path": "/dev/ttyTEST0", "baudrate": 115200},
+}
 
 
 def _lab(client):
@@ -37,7 +42,12 @@ def _lab(client):
         admin,
         "BOARD-ASYNC",
         [
-            {"name": "Console", "capability_type": "serial", "agent_id": agent_id, "resource_id": ids["sim://uart0"]},
+            {
+                "name": "Console",
+                "capability_type": "serial",
+                "agent_id": agent_id,
+                "resource_id": ids["/dev/ttyTEST0"],
+            },
         ],
     )
     reservation = reserve(client, alice, target["id"])

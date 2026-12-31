@@ -11,9 +11,8 @@ from typing import Any
 
 from app.providers.base import ProviderOperationResult, TargetProvider
 
-NETWORK_MODE_SIMULATED = "simulated"
 NETWORK_MODE_REAL = "real"
-NETWORK_ALLOWED_MODES = {NETWORK_MODE_SIMULATED, NETWORK_MODE_REAL}
+NETWORK_ALLOWED_MODES = {NETWORK_MODE_REAL}
 NETWORK_ALLOWED_AUTH_TYPES = {"none", "bearer"}
 ENV_NAME_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 CHANNEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -31,7 +30,9 @@ def _as_float(value: object, *, name: str, minimum: float, maximum: float) -> fl
 
 
 def _as_mode(value: object) -> str:
-    candidate = str(value or NETWORK_MODE_SIMULATED).strip().lower()
+    candidate = str(value or "").strip().lower()
+    if candidate == "simulated":
+        raise ValueError("simulated network providers are no longer supported")
     if candidate not in NETWORK_ALLOWED_MODES:
         allowed = ", ".join(sorted(NETWORK_ALLOWED_MODES))
         raise ValueError(f"network provider mode must be one of: {allowed}")
@@ -87,7 +88,7 @@ class NetworkProviderConfig:
     provider_key: str
     capability_type: str = "ssh"
     provider_config: dict[str, Any] = field(default_factory=dict)
-    mode: str = NETWORK_MODE_SIMULATED
+    mode: str = NETWORK_MODE_REAL
     controller_url: str | None = None
     channel_id: str | None = None
     timeout_seconds: float = 5.0
@@ -110,15 +111,6 @@ def build_network_provider_config(
         minimum=0.2,
         maximum=60.0,
     )
-
-    if mode == NETWORK_MODE_SIMULATED:
-        return NetworkProviderConfig(
-            provider_key=provider_key,
-            capability_type=capability_type,
-            provider_config=cfg,
-            mode=mode,
-            timeout_seconds=timeout_seconds,
-        )
 
     controller_url = str(cfg.get("controller_url", "")).strip()
     if not controller_url:
@@ -155,10 +147,9 @@ def build_network_provider_config(
 
 
 class NetworkProvider(TargetProvider):
-    """Network access provider for ssh / telnet / ftp / generic network.
+    """Network access provider for server-hosted HTTP controllers.
 
-    Simulated by default. Real mode sends authenticated requests to a
-    controller API:
+    Real mode sends authenticated requests to a controller API:
 
     - `GET  {controller_url}/v1/channels/{channel_id}/info`
     - `POST {controller_url}/v1/channels/{channel_id}/exec`
@@ -286,23 +277,13 @@ class NetworkProvider(TargetProvider):
         data["command"] = command
         return ProviderOperationResult(True, "Command executed", {**self._base_metadata(), **data})
 
-    def _simulated_exec(self, command: str) -> ProviderOperationResult:
-        output = f"$ {command}\n[simulated:{self.capability_type}] ok"
-        return ProviderOperationResult(
-            True,
-            "Command executed",
-            {"command": command, "output": output, "exit_code": 0},
-        )
-
     def health_check(self) -> ProviderOperationResult:
         if self._is_real():
             info = self._real_info()
             if not info.success:
                 return ProviderOperationResult(False, info.message, self._base_metadata())
             return ProviderOperationResult(True, f"{self.capability_type} provider is available", info.data)
-        return ProviderOperationResult(
-            True, f"{self.capability_type} provider is available", self._connection_info()
-        )
+        return ProviderOperationResult(False, "Network provider is not configured for real mode")
 
     def execute(self, operation, params=None):
         params = params or {}
@@ -316,7 +297,5 @@ class NetworkProvider(TargetProvider):
             except ValueError as exc:
                 return ProviderOperationResult(False, str(exc))
 
-            if self._is_real():
-                return self._real_exec(command)
-            return self._simulated_exec(command)
+            return self._real_exec(command)
         return super().execute(operation, params)

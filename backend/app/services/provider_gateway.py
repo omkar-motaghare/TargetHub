@@ -177,7 +177,7 @@ class ProviderGateway:
             provider_config = getattr(session, "_provider_config", {})
             try:
                 provider = registry.build_provider(session.capability_type, provider_key, provider_config)
-            except ValueError as exc:  # includes SimulationDisabled
+            except ValueError as exc:
                 raise ConflictResource(str(exc)) from exc
             self._providers.put(session.id, provider)
         return provider

@@ -115,7 +115,7 @@ lock used for execution. Stale operations cannot terminate or mutate a newer res
 Terminal bytes are never included in FTP/SFTP operation results. Upload/download bytes stay in the shared
 Hub spool or direct streaming callbacks and are never placed in `agent_operations.result_data`.
 
-## Simulated resources
+## Test resources
 
-Resources with keys `sim://…` (or `metadata.simulated = true`) are served by the agent's built-in
-virtual board. They use the same protocol and are meant for demos and tests.
+For protocol tests, use a real-shaped device path backed by a PTY or test serial loopback. The Agent
+opens and streams the configured resource exactly as it does for physical hardware.

@@ -4,17 +4,12 @@ import os
 import re
 from typing import Any
 
-from app.core.config import settings
 from app.providers import plugins
 from app.providers.base import TargetProvider
 from app.providers.dd_power import DDPowerProvider, build_dd_config
 from app.providers.debugger import DebuggerProvider, build_debugger_provider_config
 from app.providers.network import NetworkProvider, build_network_provider_config
-from app.providers.power import (
-    PowerProvider,
-    build_power_provider_config,
-)
-from app.providers.serial import SerialProvider, SerialProviderConfig, SimulatedSerialProvider
+from app.providers.serial import SerialProvider, SerialProviderConfig
 
 # capability_type -> canonical provider family
 CAPABILITY_PROVIDERS: dict[str, str] = {
@@ -34,23 +29,7 @@ CAPABILITY_PROVIDERS: dict[str, str] = {
 
 # Families an Agent can execute natively (hardware attached to the Agent host).
 AGENT_FAMILIES = {"serial", "tunnel", "terminal", "ftp", "sftp"}
-POWER_DRIVERS = ("dd", "simulated")
-
-
-class SimulationDisabled(ValueError):
-    pass
-
-
-def simulation_allowed() -> bool:
-    return settings.simulation_enabled
-
-
-def _require_simulation(what: str) -> None:
-    if not simulation_allowed():
-        raise SimulationDisabled(
-            f"{what} would run in simulated mode, which is disabled on this server. "
-            "Configure a real driver, or set ALLOW_SIMULATED_PROVIDERS=true for demos and testing."
-        )
+POWER_DRIVERS = ("dd",)
 
 
 def power_driver(provider_config: dict[str, Any] | None) -> str | None:
@@ -64,14 +43,20 @@ def power_driver(provider_config: dict[str, Any] | None) -> str | None:
     if mode == "real":
         raise ValueError("generic HTTP power is no longer supported; configure driver 'dd'")
     if mode == "simulated":
-        return "simulated"
+        raise ValueError("simulated power providers are no longer supported")
     return None
 
 
-def provider_mode(capability_type: str, provider_config: dict[str, Any] | None, agent_backed: bool) -> str:
-    """How a capability is executed: agent | dd | http | simulated."""
+def provider_mode(
+    capability_type: str, provider_config: dict[str, Any] | None, agent_backed: bool
+) -> str:
+    """How a capability is executed: agent | dd | http | plugin | unconfigured."""
     family = CAPABILITY_PROVIDERS.get(capability_type)
     cfg = provider_config or {}
+    mode = str(cfg.get("mode", "")).strip().lower()
+    driver = str(cfg.get("driver", "")).strip().lower()
+    if mode == "simulated" or driver == "simulated":
+        raise ValueError("simulated providers are no longer supported")
     if agent_backed and family in AGENT_FAMILIES:
         return "agent"
     if family == "power":
@@ -79,9 +64,8 @@ def provider_mode(capability_type: str, provider_config: dict[str, Any] | None, 
     if plugins.find(capability_type, cfg.get("driver")) is not None:
         return "plugin"
     if family == "serial":
-        return "serial" if cfg.get("port") else "simulated"
-    mode = str(cfg.get("mode", "")).strip().lower()
-    return "http" if mode == "real" else ("simulated" if mode in {"", "simulated"} else mode)
+        return "serial" if cfg.get("port") else "unconfigured"
+    return "http" if mode == "real" else ("unconfigured" if not mode else mode)
 
 
 def env_prefix(provider_key: str) -> str:
@@ -93,9 +77,9 @@ def _build_serial(provider_key: str, provider_config: dict[str, Any]) -> TargetP
     prefix = env_prefix(provider_key)
     port = os.getenv(f"{prefix}_PORT") or provider_config.get("port")
     if not port:
-        # No device on the server and no Agent mapping: only a simulated console.
-        _require_simulation("This serial console has no Agent resource or server port, so it")
-        return SimulatedSerialProvider(provider_key)
+        raise ValueError(
+            "Serial capability needs an Agent resource or a server-side port configuration"
+        )
 
     baudrate = int(os.getenv(f"{prefix}_BAUDRATE", str(provider_config.get("baudrate", 115200))))
     timeout = float(os.getenv(f"{prefix}_TIMEOUT", str(provider_config.get("timeout", 0.2))))
@@ -110,15 +94,15 @@ def _build_power(provider_key: str, provider_config: dict[str, Any]) -> TargetPr
         raise ValueError("Power capability has no driver configured; choose DD")
     if driver == "dd":
         return DDPowerProvider(provider_key, build_dd_config(provider_config))
-    if driver == "simulated":
-        _require_simulation("This power capability")
-        return PowerProvider(build_power_provider_config(provider_key, {**provider_config, "mode": "simulated"}))
     raise ValueError("Power capability supports only the DD driver")
 
 
-def _require_real_or_simulation(family: str, provider_config: dict[str, Any]) -> None:
-    if str(provider_config.get("mode", "simulated")).strip().lower() != "real":
-        _require_simulation(f"This {family} capability")
+def _require_real(family: str, provider_config: dict[str, Any]) -> None:
+    mode = str(provider_config.get("mode", "")).strip().lower()
+    if mode == "simulated":
+        raise ValueError(f"simulated {family} providers are no longer supported")
+    if mode != "real":
+        raise ValueError(f"{family} capability requires a real provider configuration")
 
 
 def _build_network(
@@ -126,13 +110,13 @@ def _build_network(
     provider_key: str,
     provider_config: dict[str, Any],
 ) -> TargetProvider:
-    _require_real_or_simulation(capability_type, provider_config)
+    _require_real(capability_type, provider_config)
     parsed = build_network_provider_config(provider_key, capability_type, provider_config)
     return NetworkProvider(parsed)
 
 
 def _build_debugger(provider_key: str, provider_config: dict[str, Any]) -> TargetProvider:
-    _require_real_or_simulation("debugger", provider_config)
+    _require_real("debugger", provider_config)
     parsed = build_debugger_provider_config(provider_key, provider_config)
     return DebuggerProvider(parsed)
 
@@ -147,11 +131,15 @@ def validate_provider_config(
     provider_config: dict[str, Any] | None,
     agent_backed: bool = False,
 ) -> None:
-    """Reject configurations that cannot run, including implicit simulation in production."""
+    """Reject provider configurations that cannot execute a real capability."""
     family = CAPABILITY_PROVIDERS.get(capability_type)
     if family is None:
         raise ValueError(f"Unsupported capability type '{capability_type}'")
     cfg = provider_config or {}
+    mode = str(cfg.get("mode", "")).strip().lower()
+    driver = str(cfg.get("driver", "")).strip().lower()
+    if mode == "simulated" or driver == "simulated":
+        raise ValueError("simulated providers are no longer supported")
     if agent_backed and family in AGENT_FAMILIES:
         return  # executed by the Agent with its local configuration
     if family in {"ftp", "sftp"}:
@@ -161,10 +149,8 @@ def validate_provider_config(
         plugin.plugin.validate(provider_key or capability_type, cfg)
         return
     mode = provider_mode(capability_type, cfg, agent_backed)
-    if mode == "simulated":
-        _require_simulation(f"This {capability_type} capability")
-    if family == "serial" and mode == "simulated":
-        return
+    if mode == "unconfigured":
+        raise ValueError(f"{capability_type} capability has no real backend configured")
     if family == "power":
         driver = power_driver(cfg)
         if driver is None:
@@ -173,10 +159,6 @@ def validate_provider_config(
             )
         if driver == "dd":
             build_dd_config(cfg)
-        elif driver == "simulated":
-            build_power_provider_config(
-                provider_key or capability_type, {**cfg, "mode": "simulated"}
-            )
     if family == "network" or family == "terminal":
         build_network_provider_config(provider_key or capability_type, capability_type, provider_config)
     if family == "debugger":
@@ -188,16 +170,18 @@ def build_provider(
 ) -> TargetProvider:
     """Return a provider instance for the given capability type.
 
-    Serial uses real hardware when configured, otherwise a simulated console.
-    Power supports validated real-controller mode plus simulated mode.
-    All other providers run in simulated mode so every capability is
-    demonstrable without physical hardware.
+    Every returned provider executes against configured hardware or a real
+    controller; there is no demonstration fallback.
     """
     provider_config = provider_config or {}
     family = CAPABILITY_PROVIDERS.get(capability_type)
     if family is None:
         raise ValueError(f"Unsupported capability type '{capability_type}'")
 
+    removed_mode = str(provider_config.get("mode", "")).strip().lower()
+    removed_driver = str(provider_config.get("driver", "")).strip().lower()
+    if removed_mode == "simulated" or removed_driver == "simulated":
+        raise ValueError("simulated providers are no longer supported")
     plugin = None if family == "power" else plugins.find(capability_type, provider_config.get("driver"))
     if plugin is not None:
         plugin.plugin.validate(provider_key, provider_config)

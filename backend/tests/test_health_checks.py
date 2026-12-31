@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.models.health_check import HealthCheck
 from app.models.reservation import Reservation
 from app.models.target import Target
+from app.providers.base import ProviderOperationResult
 from app.services.health_check_service import claim_due
 from tests.helpers import (
     FakeAgent,
@@ -22,8 +23,20 @@ from tests.helpers import (
     reserve,
 )
 
-SERIAL = {"resource_key": "sim://uart0", "resource_type": "serial", "display_name": "uart0", "metadata": {"simulated": True}}
+SERIAL = {
+    "resource_key": "/dev/ttyTEST0",
+    "resource_type": "serial",
+    "display_name": "ttyTEST0",
+    "metadata": {"path": "/dev/ttyTEST0", "baudrate": 115200},
+}
 BANNER = "U-Boot 2026.01\nlogin: "
+DD_POWER = {
+    "driver": "dd",
+    "base_url": "http://dd-controller.test",
+    "hub_mac": "AA:BB:CC:DD:EE:FF",
+    "node_id": 1,
+    "endpoint": 1,
+}
 
 
 class Board:
@@ -39,16 +52,27 @@ class Board:
         return {"success": True, "message": f"{name} ok", "data": {}}
 
 
-def _lab(client, with_serial=True):
+def _lab(client, monkeypatch, with_serial=True):
+    monkeypatch.setattr(
+        "app.providers.dd_power.DDPowerProvider.execute",
+        lambda self, operation, params=None: ProviderOperationResult(
+            True, f"Power {operation} completed", {"power": "on", "confirmed": True}
+        ),
+    )
     admin = bootstrap(client)
     agent_id, credential = enroll_agent(client, admin)
     ids = heartbeat(client, agent_id, credential, [SERIAL])
     capabilities = [
-        {"name": "DD power", "capability_type": "power", "provider_config": {"driver": "simulated"}}
+        {"name": "DD power", "capability_type": "power", "provider_config": DD_POWER}
     ]
     if with_serial:
         capabilities.append(
-            {"name": "Console", "capability_type": "serial", "agent_id": agent_id, "resource_id": ids["sim://uart0"]}
+            {
+                "name": "Console",
+                "capability_type": "serial",
+                "agent_id": agent_id,
+                "resource_id": ids["/dev/ttyTEST0"],
+            }
         )
     target = agent_target(client, admin, "BOARD-HC", capabilities)
     return admin, agent_id, credential, target
@@ -71,7 +95,7 @@ def _run(client, admin, target_id):
 
 def test_config_is_admin_only_validated_and_removable(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
-        admin, _agent, _cred, target = _lab(client)
+        admin, _agent, _cred, target = _lab(client, monkeypatch)
         alice = create_user(client, admin, "alice")
         url = f"/api/v1/targets/{target['id']}/health-check"
         assert client.get(url, headers=auth(admin)).status_code == 404
@@ -91,7 +115,7 @@ def test_config_is_admin_only_validated_and_removable(tmp_path, monkeypatch):
 
 def test_passing_check_releases_board_and_records_result(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, session_local):
-        admin, agent_id, credential, target = _lab(client)
+        admin, agent_id, credential, target = _lab(client, monkeypatch)
         url = f"/api/v1/targets/{target['id']}/health-check"
         client.put(url, json=CONFIG, headers=auth(admin))
         with FakeAgent(client, agent_id, credential, Board(works=True)) as agent:
@@ -113,7 +137,7 @@ def test_passing_check_releases_board_and_records_result(tmp_path, monkeypatch):
 
 def test_repeated_failures_put_board_in_maintenance_and_a_pass_restores_it(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, session_local):
-        admin, agent_id, credential, target = _lab(client)
+        admin, agent_id, credential, target = _lab(client, monkeypatch)
         url = f"/api/v1/targets/{target['id']}/health-check"
         client.put(url, json=CONFIG, headers=auth(admin))
         _fast_timeout(session_local, target["id"])
@@ -150,7 +174,7 @@ def test_repeated_failures_put_board_in_maintenance_and_a_pass_restores_it(tmp_p
 
 def test_check_is_skipped_not_failed_when_board_is_in_use_or_incomplete(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, session_local):
-        admin, _agent, _cred, target = _lab(client)
+        admin, _agent, _cred, target = _lab(client, monkeypatch)
         url = f"/api/v1/targets/{target['id']}/health-check"
         client.put(url, json=CONFIG, headers=auth(admin))
         alice = create_user(client, admin, "alice")
@@ -160,27 +184,33 @@ def test_check_is_skipped_not_failed_when_board_is_in_use_or_incomplete(tmp_path
         state = client.get(url, headers=auth(admin)).json()
         assert state["last_status"] == "skipped" and state["consecutive_failures"] == 0
 
-        other_admin, _a, _c, no_serial = _lab_without_serial(client, admin)
+        other_admin, _a, _c, no_serial = _lab_without_serial(client, admin, monkeypatch)
         client.put(f"/api/v1/targets/{no_serial['id']}/health-check", json=CONFIG, headers=auth(admin))
         incomplete = _run(client, admin, no_serial["id"])
         assert incomplete["status"] == "skipped" and "serial" in incomplete["message"]
 
 
-def _lab_without_serial(client, admin):
+def _lab_without_serial(client, admin, monkeypatch):
+    monkeypatch.setattr(
+        "app.providers.dd_power.DDPowerProvider.execute",
+        lambda self, operation, params=None: ProviderOperationResult(
+            True, f"Power {operation} completed", {"power": "on", "confirmed": True}
+        ),
+    )
     agent_id, credential = enroll_agent(client, admin, name="agent-2")
     heartbeat(client, agent_id, credential, [])
     target = agent_target(
         client,
         admin,
         "BOARD-NOSERIAL",
-        [{"name": "DD power", "capability_type": "power", "provider_config": {"driver": "simulated"}}],
+        [{"name": "DD power", "capability_type": "power", "provider_config": DD_POWER}],
     )
     return admin, agent_id, credential, target
 
 
 def test_scheduler_claims_each_due_check_once(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, session_local):
-        admin, _agent, _cred, target = _lab(client)
+        admin, _agent, _cred, target = _lab(client, monkeypatch)
         client.put(f"/api/v1/targets/{target['id']}/health-check", json=CONFIG, headers=auth(admin))
         with session_local() as db:
             now = datetime.now(UTC)
@@ -200,7 +230,7 @@ def test_scheduler_claims_each_due_check_once(tmp_path, monkeypatch):
 
 def test_failing_checks_show_up_in_the_admin_overview(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, session_local):
-        admin, agent_id, credential, target = _lab(client)
+        admin, agent_id, credential, target = _lab(client, monkeypatch)
         client.put(f"/api/v1/targets/{target['id']}/health-check", json=CONFIG, headers=auth(admin))
         _fast_timeout(session_local, target["id"])
         assert [i for i in client.get("/api/v1/system/overview", headers=auth(admin)).json()["issues"]
@@ -222,7 +252,7 @@ def test_scheduler_runs_due_checks_and_schedules_the_next_one(tmp_path, monkeypa
     from app.services.health_check_service import run_due_health_checks
 
     with api_client(tmp_path, monkeypatch) as (client, session_local):
-        admin, agent_id, credential, target = _lab(client)
+        admin, agent_id, credential, target = _lab(client, monkeypatch)
         url = f"/api/v1/targets/{target['id']}/health-check"
         client.put(url, json={**CONFIG, "interval_minutes": 60}, headers=auth(admin))
         with FakeAgent(client, agent_id, credential, Board(works=True)):

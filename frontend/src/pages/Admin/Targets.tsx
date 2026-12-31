@@ -28,7 +28,7 @@ import type {
 import { capabilityModeLabel, errorMessage, prettyTime, targetState } from '../../utils/ui'
 
 /** Where a capability executes. */
-type Backend = 'agent' | 'dd' | 'simulated' | 'custom'
+type Backend = 'agent' | 'dd' | 'custom'
 type CapabilityPickerValue = CapabilityType | 'browser_terminal'
 
 type EditableCapability = {
@@ -97,14 +97,14 @@ function capabilityPickerValue(type: CapabilityType): CapabilityPickerValue {
 }
 
 const BACKENDS: Record<CapabilityType, Backend[]> = {
-  serial: ['agent', 'simulated'],
-  power: ['dd', 'simulated'],
-  reset: ['dd', 'simulated'],
+  serial: ['agent'],
+  power: ['dd'],
+  reset: ['dd'],
   tunnel: ['agent'],
-  jlink: ['custom', 'simulated'],
-  network: ['custom', 'simulated'],
-  ssh: ['agent', 'custom', 'simulated'],
-  telnet: ['agent', 'custom', 'simulated'],
+  jlink: ['custom'],
+  network: ['custom'],
+  ssh: ['agent'],
+  telnet: ['agent'],
   ftp: ['agent'],
   sftp: ['agent'],
   gdb: ['agent'],
@@ -113,7 +113,6 @@ const BACKENDS: Record<CapabilityType, Backend[]> = {
 const BACKEND_LABELS: Record<Backend, string> = {
   agent: 'Agent hardware',
   dd: 'DD power system (server)',
-  simulated: 'Simulated (demo only)',
   custom: 'Custom driver / HTTP bridge (server, JSON config)',
 }
 
@@ -131,8 +130,7 @@ function inferBackend(capability: TargetCapability): Backend {
   const config = capability.provider_config || {}
   if (capability.agent_id && capability.resource_id) return 'agent'
   if (config.driver === 'dd') return 'dd'
-  if (config.driver && !['dd', 'simulated'].includes(String(config.driver))) return 'custom'
-  if (config.driver === 'simulated' || config.mode === 'simulated' || Object.keys(config).length === 0) return 'simulated'
+  if (config.driver && config.driver !== 'dd') return 'custom'
   return 'custom'
 }
 
@@ -192,9 +190,6 @@ export function capabilityPayload(row: EditableCapability): TargetCapabilityCrea
       throw new Error(`Capability "${row.name}": provider configuration is not valid JSON`)
     }
     return { ...base, agent_id: null, resource_id: null, provider_config: parsed }
-  }
-  if (row.backend === 'simulated') {
-    return { ...base, agent_id: null, resource_id: null, provider_config: { ...row.config, driver: 'simulated', mode: 'simulated' } }
   }
   const { mode: _mode, ...rest } = row.config
   const config: Record<string, unknown> = { ...rest, driver: row.backend }
@@ -309,7 +304,7 @@ function CapabilityEditor({
               <option value="">{agent ? (resources.length ? 'Select a discovered resource…' : 'No matching resources reported by this Agent') : 'Select an Agent first'}</option>
               {resources.map((resource) => (
                 <option key={resource.id} value={resource.id}>
-                  {resource.display_name} ({resource.resource_type}){resource.metadata?.simulated ? ' · simulated' : ''}
+                  {resource.display_name} ({resource.resource_type})
                 </option>
               ))}
             </select>
@@ -353,12 +348,6 @@ function CapabilityEditor({
         <Field label='Provider configuration (JSON, e.g. {"mode": "real", "controller_url": "…"}, or {"driver": "<plugin name>", …} for an installed plugin)' wide>
           <textarea className="textarea mono" rows={4} value={row.json} onChange={(e) => onChange({ json: e.target.value })} />
         </Field>
-      )}
-
-      {row.backend === 'simulated' && (
-        <div className="wide inline-note warn">
-          Simulated capabilities control no hardware. The server refuses them unless ALLOW_SIMULATED_PROVIDERS=true.
-        </div>
       )}
 
       <div className="wide capability-actions">
@@ -598,7 +587,7 @@ export default function AdminTargets() {
                 </div>
                 <div className="chip-row">
                   {(target.capabilities || []).map((capability) => (
-                    <span key={capability.id} className={`inline-note ${capability.mode === 'simulated' ? 'warn' : ''}`}>
+                    <span key={capability.id} className="inline-note">
                       {capability.name}: {capabilityModeLabel(capability)}
                       {capability.agent_id ? ` @ ${agentsById[capability.agent_id]?.name || 'unknown agent'}` : ''}
                       {!capability.enabled ? ' (disabled)' : ''}

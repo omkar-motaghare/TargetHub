@@ -297,6 +297,40 @@ def test_heartbeat_duplicate_entries_keep_single_resource():
     assert updated.resources[0].display_name == "ttyUSB0"
 
 
+def test_heartbeat_drops_removed_demo_resources():
+    repository = FakeRepository()
+    service = AgentService(repository)
+
+    _enrollment, token = service.create_enrollment("agent-no-demo-resources")
+    agent, _ = service.enroll(token, "linux-host")
+    legacy = type(
+        "Resource",
+        (),
+        {
+            "resource_key": "sim://board",
+            "resource_type": "serial",
+            "display_name": "Legacy board",
+            "metadata": {"simulated": True},
+            "available": True,
+        },
+    )()
+    real = type(
+        "Resource",
+        (),
+        {
+            "resource_key": "/dev/ttyUSB0",
+            "resource_type": "serial",
+            "display_name": "USB serial",
+            "metadata": {"path": "/dev/ttyUSB0"},
+            "available": True,
+        },
+    )()
+
+    updated = service.heartbeat(agent, "linux-host", [legacy, real])
+
+    assert [resource.resource_key for resource in updated.resources] == ["/dev/ttyUSB0"]
+
+
 def test_heartbeat_marks_missing_resources_unavailable_and_preserves_mapping():
     repository = FakeRepository()
     service = AgentService(repository)

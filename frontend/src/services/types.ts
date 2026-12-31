@@ -74,7 +74,7 @@ export type TargetCapability = {
   capability_type: CapabilityType
   enabled: boolean
   hosting: CapabilityHosting
-  /** agent | dd | simulated | serial | unconfigured | invalid */
+  /** agent | dd | serial | unconfigured | invalid */
   mode: string
   // Admin-only fields
   agent_id?: string | null
@@ -437,7 +437,6 @@ export type SystemOverview = {
   environment: string
   database: string
   public_url: string
-  simulation_enabled: boolean
   scheduler_enabled: boolean
   targets: { total: number } & Record<string, number>
   reservations_active: number

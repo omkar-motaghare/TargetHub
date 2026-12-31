@@ -87,9 +87,9 @@ export default function AdminOverview() {
               </ul>
             )}
             <p className="muted small" style={{ marginBottom: 0 }}>
-              Checks Agent bindings and status, power drivers, simulated capabilities and that every secret environment
-              variable referenced by a capability is set on the server. Use <strong>Test connection</strong> in the target
-              editor to reach a DD or HTTP power controller.
+              Checks Agent bindings and status, power drivers and that every secret environment variable
+              referenced by a capability is set on the server. Use <strong>Test connection</strong> in
+              the target editor to reach a DD power controller.
             </p>
           </div>
 
@@ -102,8 +102,6 @@ export default function AdminOverview() {
               <dt>Public URL</dt><dd className="mono">{data.public_url}</dd>
               <dt>Users</dt><dd>{data.users.active} active of {data.users.total}</dd>
               <dt>Background maintenance</dt><dd>{data.scheduler_enabled ? 'running' : 'disabled (SCHEDULER_ENABLED=false)'}</dd>
-              <dt>Simulated providers</dt>
-              <dd>{data.simulation_enabled ? <span className="warn-text">allowed (demo/test mode)</span> : 'disabled'}</dd>
             </dl>
             {data.public_url.includes('localhost') && (
               <div className="inline-note warn">

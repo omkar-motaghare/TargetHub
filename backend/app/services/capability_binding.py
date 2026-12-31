@@ -69,11 +69,8 @@ def validate_capability_mapping_inputs(
         )
     _validate_terminal_protocol(capability_type, resource)
 
-    if _is_simulated_resource(resource) and not registry.simulation_allowed():
-        raise ConflictResource(
-            "Selected resource is a simulated Agent device; simulated providers are disabled on this server "
-            "(set ALLOW_SIMULATED_PROVIDERS=true for demos)"
-        )
+    if _is_simulated_resource(resource):
+        raise ConflictResource("Simulated Agent resources are no longer supported")
 
 
 def _is_simulated_resource(resource) -> bool:

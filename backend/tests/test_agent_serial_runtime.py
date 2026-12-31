@@ -175,16 +175,13 @@ def test_idle_channels_are_reaped(runtime, pty_pair):
     assert not serial.execute(op(path, "s1", "write", text="x"))["success"]
 
 
-def test_virtual_board_answers_commands(runtime):
+def test_virtual_board_resource_is_refused(runtime):
     serial = runtime.SerialRuntime()
     base = {"resource_key": "sim://board", "resource_metadata": {"simulated": True}}
     payload = {**op("sim://board", "s1", "open"), **base}
-    assert serial.execute(payload)["success"]
-    banner = serial.execute({**payload, "operation": "read", "params": {"size": 4096}})["data"]["data_text"]
-    assert "board>" in banner
-    serial.execute({**payload, "operation": "write", "params": {"text": "version\r"}})
-    reply = serial.execute({**payload, "operation": "read", "params": {"size": 4096}})["data"]["data_text"]
-    assert "TargetHub virtual board" in reply
+    result = serial.execute(payload)
+    assert not result["success"]
+    assert "not allowed" in result["message"]
 
 
 def test_private_metadata_is_not_reported_to_the_hub(runtime):

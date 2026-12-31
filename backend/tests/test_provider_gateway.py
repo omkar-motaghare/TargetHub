@@ -12,6 +12,14 @@ from app.models.audit import AuditLog
 from app.services.audit_service import AuditService
 from app.services.provider_gateway import ProviderGateway, _ProviderCache
 
+REAL_DD_CONFIG = {
+    "driver": "dd",
+    "base_url": "http://dd-controller.test",
+    "hub_mac": "AA:BB:CC:DD:EE:FF",
+    "node_id": 1,
+    "endpoint": 1,
+}
+
 
 @dataclass
 class FakeSession:
@@ -128,7 +136,7 @@ class FakeAgentOperationService:
             text = str((params or {}).get("text", ""))
             return {"message": "Serial data written", "data": {"bytes_written": len(text)}}
         if operation == "read":
-            payload = b"[simulated] console ready\r\n"
+            payload = b"serial console ready\r\n"
             return {
                 "message": "Serial data read",
                 "data": {"data": payload, "bytes_read": len(payload)},
@@ -136,6 +144,22 @@ class FakeAgentOperationService:
         if operation == "close":
             return {"message": "Serial connection closed", "data": {}}
         return {"message": "unsupported", "data": {}}
+
+
+class FakePowerProvider:
+    def operations(self):
+        return ["status", "on", "off", "reset", "cycle"]
+
+    def execute(self, operation, params=None):
+        return type(
+            "Result",
+            (),
+            {
+                "success": True,
+                "message": f"Power {operation} completed",
+                "data": {"power": "on"},
+            },
+        )()
 
 
 def _gateway(sessions, targets=None, operation_service=None):
@@ -202,8 +226,9 @@ def _server_hosted(target):
 def test_power_operation_through_session_gateway_records_audit():
     session = FakeSession("s1", "user1", "t1", "power", "pdu-1", agent_id=None, resource_id=None)
     gateway, audit_repo = _gateway(
-        [session], [_server_hosted(_bound_power_target(provider_config={"driver": "simulated"}))]
+        [session], [_server_hosted(_bound_power_target(provider_config=REAL_DD_CONFIG))]
     )
+    ProviderGateway._providers.put(session.id, FakePowerProvider())
 
     result = gateway.execute("s1", "user1", "on")
     assert result["data"]["power"] == "on"
@@ -233,8 +258,9 @@ def test_unsupported_operation_is_rejected():
     )
     gateway, _ = _gateway(
         [session],
-        [_server_hosted(_bound_power_target(provider_config={"driver": "simulated"}))],
+        [_server_hosted(_bound_power_target(provider_config=REAL_DD_CONFIG))],
     )
+    ProviderGateway._providers.put(session.id, FakePowerProvider())
     with pytest.raises(ConflictResource, match="not supported"):
         gateway.execute("s1", "user1", "fly")
 
@@ -257,7 +283,7 @@ def test_operations_listing_for_serial_session():
     assert ops["capability_type"] == "serial"
 
 
-def test_serial_read_autoopens_simulated_console():
+def test_serial_read_autoopens_agent_console():
     session = FakeSession("s1", "user1", "t1", "serial", "serial-unset-key")
     target = _bound_power_target(
         capability_type="serial",

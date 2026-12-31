@@ -15,7 +15,7 @@ function target(name: string, availability: Partial<NonNullable<Target['availabi
   return {
     id: name, name, description: null, vendor: 'ST', board_model: 'Nucleo', serial_number: null, lab_name: 'Lab A',
     location: null, status: 'available', status_reason: null, enabled: true, created_at: '', updated_at: '',
-    capabilities: [{ id: `${name}-c`, target_id: name, name: 'Console', capability_type: 'serial', enabled: true, hosting: 'agent', mode: 'simulated', created_at: '', updated_at: '' }],
+    capabilities: [{ id: `${name}-c`, target_id: name, name: 'Console', capability_type: 'serial', enabled: true, hosting: 'agent', mode: 'agent', created_at: '', updated_at: '' }],
     availability: { state: 'available', reason: null, reserved_by: null, reserved_until: null, next_reservation_at: null, next_reserved_by: null, ...availability },
     ...extra,
   }
@@ -63,12 +63,12 @@ describe('Targets page', () => {
     expect(await screen.findByRole('dialog', { name: 'Reserve target' })).toBeInTheDocument()
   })
 
-  it('shows who holds each board, maintenance reasons and simulated capabilities', async () => {
+  it('shows who holds each board, maintenance reasons and capabilities', async () => {
     render(<MemoryRouter><Targets /></MemoryRouter>)
     expect(await screen.findByText(/Reserved by bob/)).toBeInTheDocument()
     expect(screen.getByText(/In maintenance: cable broken/)).toBeInTheDocument()
     expect(screen.getAllByText('Console')).toHaveLength(3)
-    expect(screen.getAllByText('simulated')).toHaveLength(3)
+    expect(screen.getAllByText('via Agent')).toHaveLength(3)
     expect(screen.getByRole('button', { name: 'Join waitlist' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Reserve' })).toHaveLength(1)
   })

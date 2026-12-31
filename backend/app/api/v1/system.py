@@ -28,10 +28,8 @@ from app.models.target_capability import TargetCapability
 from app.providers.registry import (
     AGENT_FAMILIES,
     CAPABILITY_PROVIDERS,
-    SimulationDisabled,
     build_provider,
     provider_mode,
-    simulation_allowed,
 )
 from app.repositories.agent_repository import AgentRepository
 from app.services.agent_service import AgentService
@@ -123,8 +121,6 @@ def _capability_issues(db: Session) -> list[Issue]:
         except ValueError as exc:
             add("error", str(exc))
             continue
-        if mode == "simulated" and not simulation_allowed():
-            add("error", "runs in simulated mode, which is disabled on this server")
         if mode == "unconfigured":
             add("error", "power capability has no driver configured")
         for key in SECRET_ENV_KEYS:
@@ -199,7 +195,6 @@ def overview(
         "environment": settings.environment,
         "database": db.get_bind().dialect.name,
         "public_url": settings.targethub_public_url,
-        "simulation_enabled": simulation_allowed(),
         "scheduler_enabled": settings.scheduler_enabled,
         "targets": {"total": sum(targets_by_status.values()), **targets_by_status},
         "reservations_active": count(Reservation, Reservation.status == "active"),
@@ -340,8 +335,6 @@ def power_check(request: PowerCheckRequest, _admin=Depends(require_role("admin")
     try:
         provider = build_provider(request.capability_type, "power-check", request.provider_config)
         result = provider.execute("status")
-    except SimulationDisabled as exc:
-        return {"success": False, "message": str(exc), "data": None}
     except ValueError as exc:
         return {"success": False, "message": f"Invalid configuration: {exc}", "data": None}
     except Exception as exc:  # noqa: BLE001 - report any driver failure to the admin

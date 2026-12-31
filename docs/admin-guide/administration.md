@@ -7,9 +7,9 @@ the **Activity log** (audit), filterable by user, action and target.
 
 **Admin → Overview** shows live counts (targets, reservations, sessions, waitlist, agents) and a
 **configuration check** that lists what will stop users from working, e.g. a capability whose agent is offline
-or disabled, a missing agent resource, a power capability without a driver, a simulated capability on a
-production server, or a secret environment variable (`api_key_env`, `bearer_token_env`, …) that is not set
-on the server. The same problems appear on each affected target in **Admin → Targets**. Start here after
+or disabled, a missing agent resource, a power capability without a driver, or a secret environment variable
+(`api_key_env`, `bearer_token_env`, …) that is not set on the server. The same problems appear on each
+affected target in **Admin → Targets**. Start here after
 installing, upgrading or changing `.env`.
 
 It also surfaces operations counters so you can triage quickly: reservations ending soon (using the
@@ -103,7 +103,6 @@ A target has one or more capabilities. Each is backed by one of these:
 | **Agent hardware** | On an agent host | Serial consoles, SSH/Telnet/HTTP/GDB tunnels and reservation-bound FTP/SFTP files. Pick a reported matching resource. |
 | **DD power system (server)** | On the TargetHub server | DD relay endpoints. No agent needed. See [DD power](../power/dd-power.md). |
 | **HTTP bridge (server, JSON config)** | On the TargetHub server | Debugger and network bridges that implement TargetHub's REST contract. |
-| **Simulated (demo only)** | Server | Demos and training. Refused unless `ALLOW_SIMULATED_PROVIDERS=true`. |
 
 Agent-backed capabilities only reference a resource. The actual device path and destination live in
 the Agent's local configuration, so a compromised server cannot make an Agent open arbitrary devices.

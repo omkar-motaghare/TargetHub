@@ -91,7 +91,8 @@ confirmed state, endpoint name and whether the node is connected.
 ## Trying it without hardware
 
 `tools/simulators/dd_mock_server.py` implements the DD contract (including async confirmation, emergency
-lock and failures) and `tools/demo_lab.py` wires it to demo targets. See [Simulators](../development/simulators.md).
+lock and failures) and `tools/demo_lab.py` wires it to demo targets. See
+[Controller mocks](../development/simulators.md).
 
 ## Node 23 / relays 6-10
 

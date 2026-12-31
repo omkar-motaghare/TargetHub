@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Start a complete simulated lab against a running TargetHub server.
+"""Start a controller-mock lab against a running TargetHub server.
 
-What it does (Windows, Linux, macOS, Raspberry Pi):
+What it does (Linux, macOS, Raspberry Pi):
   1. Starts the mock DD power server (tools/simulators/dd_mock_server.py).
-  2. On Linux/macOS starts a virtual board on a pty that boots whenever its DD
-     relay turns ON (tools/simulators/virtual_board.py). On Windows the Agent's
-     built-in sim:// board is used instead.
+  2. Starts a virtual board on a pty that boots whenever its DD relay turns ON
+     (tools/simulators/virtual_board.py).
   3. Enrolls and starts a local TargetHub Agent exposing that serial console.
   4. Creates demo targets:
        DEMO-BOARD-01  serial (Agent) + DD power (server-hosted), tags demo,virtual
@@ -94,7 +93,7 @@ def wait_for(url: str, seconds: float = 30, headers: dict | None = None) -> None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="TargetHub simulated demo lab")
+    parser = argparse.ArgumentParser(description="TargetHub controller-mock demo lab")
     parser.add_argument("--hub", default="http://localhost:5051")
     parser.add_argument("--admin", default="admin")
     parser.add_argument("--password", required=True)
@@ -103,6 +102,11 @@ def main() -> int:
     parser.add_argument("--dd-url-for-hub", help="DD mock URL as seen from the hub (default: http://127.0.0.1:<port>)")
     parser.add_argument("--work-dir", default=os.path.join(tempfile.gettempdir(), "targethub-demo-lab"))
     args = parser.parse_args()
+    if IS_WINDOWS:
+        raise SystemExit(
+            "tools/demo_lab.py requires POSIX PTYs; on Windows configure a real virtual "
+            "COM-port pair as an Agent resource"
+        )
 
     work = Path(args.work_dir)
     work.mkdir(parents=True, exist_ok=True)
@@ -159,19 +163,35 @@ def main() -> int:
     dd_for_hub = args.dd_url_for_hub or dd_local
 
     # 2. Virtual board following DD node 1 / endpoint 1
-    if IS_WINDOWS:
-        serial_resource = {"resource_key": "sim://demo-board-01", "resource_type": "serial",
-                           "display_name": "Simulated board console", "metadata": {"simulated": True}}
-    else:
-        link = str(work / "ttyVBOARD0")
-        spawn("virtual-board", [sys.executable, str(SIM_DIR / "virtual_board.py"), "--link", link,
-                                "--dd-url", dd_local, "--hub-mac", MAC, "--node", "1", "--endpoint", "1",
-                                "--api-key", DD_KEY])
-        deadline = time.monotonic() + 10
-        while not os.path.exists(link) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        serial_resource = {"resource_key": link, "resource_type": "serial", "display_name": "Virtual board console",
-                           "metadata": {"path": link, "baudrate": 115200}}
+    link = str(work / "ttyVBOARD0")
+    spawn(
+        "virtual-board",
+        [
+            sys.executable,
+            str(SIM_DIR / "virtual_board.py"),
+            "--link",
+            link,
+            "--dd-url",
+            dd_local,
+            "--hub-mac",
+            MAC,
+            "--node",
+            "1",
+            "--endpoint",
+            "1",
+            "--api-key",
+            DD_KEY,
+        ],
+    )
+    deadline = time.monotonic() + 10
+    while not os.path.exists(link) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    serial_resource = {
+        "resource_key": link,
+        "resource_type": "serial",
+        "display_name": "Virtual board console",
+        "metadata": {"path": link, "baudrate": 115200},
+    }
 
     # 3. Agent
     agent_name = f"demo-agent-{os.getpid()}"
@@ -240,7 +260,7 @@ Demo lab is running (logs in {work}).
 
   The hub must have TARGETHUB_DD_API_KEY={DD_KEY} in its environment for DD power.
 
-Press Ctrl+C to stop the simulators and the agent.
+Press Ctrl+C to stop the controller mocks and the agent.
 """, flush=True)
     try:
         while all(proc.poll() is None for proc in processes):

@@ -214,7 +214,7 @@ def test_runtime_rejects_unapproved_destination_profile_and_collision(tmp_path, 
             }
         ]
     )
-    with pytest.raises(runtime.ManagedConfigValidationError, match="Unsupported centrally managed"):
+    with pytest.raises(runtime.ManagedConfigValidationError, match="removed resource type"):
         runtime.resolve_managed_resources(config, unknown)
 
     collision = _managed(
@@ -258,6 +258,12 @@ def test_runtime_migrates_legacy_deploy_resources_and_managed_markers(
                 "display_name": "Legacy deploy",
                 "metadata": {"profile_id": "legacy"},
             },
+            {
+                "resource_key": "sim://board",
+                "resource_type": "serial",
+                "display_name": "Legacy virtual board",
+                "metadata": {"simulated": True},
+            },
         ]
     )
     config["resources"].append(
@@ -266,6 +272,14 @@ def test_runtime_migrates_legacy_deploy_resources_and_managed_markers(
             "resource_type": "deploy",
             "display_name": "Local deploy",
             "metadata": {},
+        }
+    )
+    config["resources"].append(
+        {
+            "resource_key": "sim://local-board",
+            "resource_type": "serial",
+            "display_name": "Local virtual board",
+            "metadata": {"simulated": True},
         }
     )
     config["allowed_profiles"]["legacy-deploy"] = {
@@ -309,6 +323,7 @@ def test_runtime_migrates_legacy_deploy_resources_and_managed_markers(
     migrated = runtime.load_config(path)
     assert all(
         item["resource_type"] != "deploy"
+        and not str(item["resource_key"]).startswith("sim://")
         for item in migrated["resources"] + migrated["managed_config"]["resources"]
     )
     assert "legacy-deploy" not in migrated["allowed_profiles"]

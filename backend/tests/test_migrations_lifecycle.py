@@ -27,7 +27,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
-EXPECTED_HEAD = "20261231_01"
+EXPECTED_HEAD = "20261231_02"
 
 
 def _alembic_head() -> str:
@@ -340,6 +340,103 @@ def test_deploy_removal_migration_scrubs_existing_records(tmp_path: Path):
         assert version.config_sha256 != "old-digest"
 
     assert "artifacts" not in inspect(engine).get_table_names()
+
+
+def test_simulated_provider_migration_removes_legacy_rows_and_closes_sessions(tmp_path: Path):
+    db_path = tmp_path / "simulated-removal.sqlite3"
+    db_url = f"sqlite:///{db_path}"
+    _run_alembic(db_url, "upgrade", "20261231_01")
+
+    engine = create_engine(db_url)
+    now = datetime.now(UTC)
+    with Session(engine) as db:
+        target = Target(name="LEGACY-BOARD", status="available", enabled=True)
+        agent = Agent(name="legacy-agent", hostname="lab-host", status="online", enabled=True)
+        db.add_all([target, agent])
+        db.flush()
+
+        legacy_resource = AgentResource(
+            agent_id=agent.id,
+            resource_key="sim://uart0",
+            resource_type="serial",
+            display_name="Legacy serial",
+            resource_metadata={"simulated": True},
+            available=True,
+        )
+        real_resource = AgentResource(
+            agent_id=agent.id,
+            resource_key="/dev/ttyUSB0",
+            resource_type="serial",
+            display_name="USB serial",
+            resource_metadata={"path": "/dev/ttyUSB0"},
+            available=True,
+        )
+        db.add_all([legacy_resource, real_resource])
+        db.flush()
+
+        legacy_capability = TargetCapability(
+            target_id=target.id,
+            name="Legacy console",
+            capability_type="serial",
+            provider_config={"mode": "simulated"},
+            agent_id=agent.id,
+            resource_id=legacy_resource.id,
+            enabled=True,
+        )
+        real_capability = TargetCapability(
+            target_id=target.id,
+            name="Real console",
+            capability_type="serial",
+            provider_config={},
+            agent_id=agent.id,
+            resource_id=real_resource.id,
+            enabled=True,
+        )
+        db.add_all([legacy_capability, real_capability])
+        db.flush()
+
+        reservation = Reservation(
+            id=str(uuid.uuid4()),
+            target_id=target.id,
+            user_id="admin",
+            starts_at=now,
+            ends_at=now + timedelta(minutes=30),
+            status="active",
+        )
+        db.add(reservation)
+        db.flush()
+        session = TargetSession(
+            id=str(uuid.uuid4()),
+            reservation_id=reservation.id,
+            target_id=target.id,
+            user_id="admin",
+            capability_type="serial",
+            provider_key="legacy",
+            capability_id=legacy_capability.id,
+            agent_id=agent.id,
+            resource_id=legacy_resource.id,
+            status="active",
+            expires_at=now + timedelta(minutes=30),
+        )
+        db.add(session)
+        db.commit()
+        session_id = session.id
+
+    _run_alembic(db_url, "upgrade", "head")
+
+    with Session(engine) as db:
+        assert [
+            capability.name for capability in db.query(TargetCapability).all()
+        ] == ["Real console"]
+        assert [resource.resource_key for resource in db.query(AgentResource).all()] == [
+            "/dev/ttyUSB0"
+        ]
+        migrated_session = db.get(TargetSession, session_id)
+        assert migrated_session is not None
+        assert migrated_session.status == "closed"
+        assert migrated_session.ended_at is not None
+        assert migrated_session.capability_id is None
+        assert migrated_session.resource_id is None
 
 
 def test_agent_config_migration_downgrade_and_reupgrade(tmp_path: Path):

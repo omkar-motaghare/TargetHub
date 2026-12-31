@@ -3,15 +3,41 @@
 from __future__ import annotations
 
 from app.repositories.serial_log_repository import SerialLogRepository
-from tests.helpers import api_client, auth, bootstrap, create_user, open_session, reserve
+from tests.helpers import (
+    agent_target,
+    api_client,
+    auth,
+    bootstrap,
+    create_user,
+    enroll_agent,
+    heartbeat,
+    open_session,
+    reserve,
+)
 
 
 def _serial_session(client, admin, token, name):
-    target = client.post(
-        "/api/v1/targets",
-        json={"name": name, "capabilities": [{"name": "Console", "capability_type": "serial", "provider_config": {"mode": "simulated"}}]},
-        headers=auth(admin),
-    ).json()
+    agent_id, credential = enroll_agent(client, admin, name=f"{name}-agent")
+    resource = {
+        "resource_key": f"/dev/tty{name}",
+        "resource_type": "serial",
+        "display_name": name,
+        "metadata": {"path": f"/dev/tty{name}", "baudrate": 115200},
+    }
+    resource_ids = heartbeat(client, agent_id, credential, [resource])
+    target = agent_target(
+        client,
+        admin,
+        name,
+        [
+            {
+                "name": "Console",
+                "capability_type": "serial",
+                "agent_id": agent_id,
+                "resource_id": resource_ids[resource["resource_key"]],
+            }
+        ],
+    )
     reservation = reserve(client, token, target["id"])
     return target, open_session(client, token, reservation["id"], "serial")
 

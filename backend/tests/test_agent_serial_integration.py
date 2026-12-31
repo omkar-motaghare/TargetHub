@@ -75,10 +75,10 @@ def _create_serial_session(client, admin_token, user_token, user_id, suffix):
             "hostname": "test-linux-host",
             "resources": [
                 {
-                    "resource_key": f"sim://uart-{suffix}",
+                    "resource_key": f"/dev/ttyTEST-{suffix}",
                     "resource_type": "serial",
-                    "display_name": f"sim-uart-{suffix}",
-                    "metadata": {"simulated": True},
+                    "display_name": f"ttyTEST-{suffix}",
+                    "metadata": {"path": f"/dev/ttyTEST-{suffix}", "baudrate": 115200},
                     "available": True,
                 }
             ],
@@ -149,13 +149,12 @@ def _start_fake_agent_worker(client: TestClient, agent_id: str, credential: str)
                         "bytes_read": 6,
                         "data_text": "ready\n",
                         "data_hex": "72656164790a",
-                        "mode": "simulated",
                     }
                 elif operation == "write":
                     text = payload.get("params", {}).get("text", "")
-                    data = {"bytes_written": len(text.encode("utf-8")), "mode": "simulated"}
+                    data = {"bytes_written": len(text.encode("utf-8"))}
                 else:
-                    data = {"mode": "simulated"}
+                    data = {}
 
                 completed = client.post(
                     f"/api/v1/agents/{agent_id}/operations/{payload['id']}/complete",

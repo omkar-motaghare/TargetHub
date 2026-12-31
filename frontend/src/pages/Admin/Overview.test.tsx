@@ -11,7 +11,7 @@ vi.mock('../../services/api')
 
 const base: SystemOverview = {
   version: '0.2.0', environment: 'production', database: 'postgresql', public_url: 'https://hub.lab',
-  simulation_enabled: false, scheduler_enabled: true, targets: { total: 3, available: 2, maintenance: 1 },
+  scheduler_enabled: true, targets: { total: 3, available: 2, maintenance: 1 },
   reservations_active: 1, sessions_active: 2, reservations_ending_soon: 0,
   waitlist_waiting: 4, waitlist_processing: 0, waitlist_fulfilled: 0, waitlist_cancelled: 0, waitlist_expired: 0,
   waitlist_oldest_waiting_minutes: 5,

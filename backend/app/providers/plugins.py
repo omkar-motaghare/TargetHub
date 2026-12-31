@@ -71,7 +71,7 @@ def register(plugin: Any, source: str = "code") -> PluginInfo:
     unknown = [item for item in types if item not in registry.CAPABILITY_PROVIDERS]
     if unknown:
         raise ValueError(f"unknown capability type(s): {', '.join(unknown)}")
-    reserved = {"dd", "http", "simulated", "real", "agent"}
+    reserved = {"dd", "http", "real", "agent"}
     if name in reserved:
         raise ValueError(f"'{name}' is a built-in driver name")
     info = PluginInfo(name=name, capability_types=types, source=source, plugin=plugin)

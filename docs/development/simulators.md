@@ -1,17 +1,16 @@
-# Simulators and the demo lab
+# Controller mocks and the demo lab
 
-Everything in TargetHub can be exercised without hardware. That is useful for evaluating it, training a
-team, developing, and CI.
+The external-controller and serial interfaces can be exercised without physical hardware. These tools
+implement real controller contracts around the Hub; they do not enable a fake provider inside TargetHub.
 
-| Tool | What it simulates | Platforms |
+| Tool | Interface it mocks | Platforms |
 | --- | --- | --- |
-| `tools/simulators/dd_mock_server.py` | The repository-documented DD Endpoint Control mock: control/status, 202 + delayed confirmation, API key, 400/401/404/423/500 | Windows, Linux, macOS |
+| `tools/simulators/dd_mock_server.py` | The DD Endpoint Control contract: control/status, 202 + delayed confirmation, API key, 400/401/404/423/500 | Windows, Linux, macOS |
 | `tools/simulators/virtual_board.py` | A board on a pseudo-terminal: boot log, `board>` prompt, `help`/`version`/`uptime`/`echo`/`reboot`; follows a DD endpoint so it boots when powered on | Linux, macOS, Raspberry Pi |
-| Agent `sim://…` resources | A built-in virtual board inside the agent (echoing console) | all, including Windows |
-| `tools/demo_lab.py` | Starts the DD mock, the virtual board and a local agent; creates demo targets | all |
-| `tools/verify_demo_lab.py` | End-to-end check of a running demo lab | all |
+| `tools/demo_lab.py` | Starts the DD mock, virtual board and local Agent; creates demo targets | Linux, macOS, Raspberry Pi |
+| `tools/verify_demo_lab.py` | End-to-end check of a running demo lab | all platforms with a reachable lab |
 
-Only standard-library Python is needed for the simulators and the demo lab. `verify_demo_lab.py` needs
+Only standard-library Python is needed for the controller mocks and demo lab. `verify_demo_lab.py` needs
 `httpx` and `websockets` (both in the backend virtualenv).
 
 ## The demo lab in five minutes
@@ -48,10 +47,10 @@ Only standard-library Python is needed for the simulators and the demo lab. `ver
    runs a command, power-resets, checks the reboot and the stored transcript. Exit code 0 means all steps
    passed.
 
-Ctrl+C stops the simulators and the agent. Logs are under the temp directory printed at start.
+Ctrl+C stops the controller mocks and the Agent. Logs are under the temp directory printed at start.
 
-No simulated providers are involved: the server runs real DD and agent code paths, so this works with
-`ENVIRONMENT=production` and `ALLOW_SIMULATED_PROVIDERS` unset.
+The Hub runs its real DD and Agent code paths. The mock controller and PTY only replace external
+hardware, so this works with `ENVIRONMENT=production`.
 
 ## DD mock controls
 
@@ -72,18 +71,6 @@ authoritative DD documentation before production use.
 
 ## Virtual serial on Windows
 
-Use `sim://` resources in the agent config:
-
-```json
-{"resource_key": "sim://board-1", "resource_type": "serial", "display_name": "Simulated board",
- "metadata": {"simulated": true}}
-```
-
-For a real COM-port pair, install a virtual null-modem driver such as com0com and point a terminal
-emulator or script at the other end.
-
-## Simulated providers on the server
-
-Separate from the tools above, the server has simulated power and serial providers for quick UI demos.
-They are **disabled by default outside development**, so a misconfigured production target cannot
-silently fake power. Enable them only on demo instances with `ALLOW_SIMULATED_PROVIDERS=true`.
+Install a virtual null-modem COM-port pair (for example, with com0com), then configure one COM path as
+an Agent serial resource and connect the other side to a terminal emulator or test script. The Hub and
+Agent treat it like physical serial hardware.

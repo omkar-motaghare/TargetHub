@@ -9,8 +9,6 @@ import pytest
 from app.providers import registry
 from app.providers.debugger import DebuggerProvider, build_debugger_provider_config
 from app.providers.network import NetworkProvider, build_network_provider_config
-from app.providers.power import PowerProvider, PowerProviderConfig
-from app.providers.serial import SimulatedSerialProvider
 
 
 class _FakeHTTPResponse:
@@ -38,43 +36,30 @@ def test_registry_maps_capabilities_to_providers():
     assert not registry.is_supported("unknown")
 
 
-def test_serial_without_config_is_simulated():
-    provider = registry.build_provider("serial", "serial-unconfigured-key")
-    assert isinstance(provider, SimulatedSerialProvider)
+@pytest.mark.parametrize("capability", ["serial", "ssh", "jlink", "power"])
+def test_unconfigured_provider_is_rejected(capability):
+    with pytest.raises(ValueError):
+        registry.build_provider(capability, f"{capability}-unconfigured")
 
 
-def test_power_provider_state_machine():
-    provider = PowerProvider(PowerProviderConfig(provider_key="pdu-test-1"))
-    assert provider.execute("off").data["power"] == "off"
-    assert provider.execute("on").data["power"] == "on"
-    assert provider.execute("status").data["power"] == "on"
-    assert provider.execute("cycle").data["power"] == "on"
+@pytest.mark.parametrize("capability", ["serial", "ssh", "jlink", "power"])
+def test_simulated_provider_is_rejected(capability):
+    with pytest.raises(ValueError, match="simulated|real backend|driver"):
+        registry.build_provider(
+            capability,
+            f"{capability}-simulated",
+            {"driver": "simulated", "mode": "simulated"},
+        )
 
 
-def test_debugger_requires_attach_before_core_ops():
-    provider = DebuggerProvider(build_debugger_provider_config("jlink-test-1", {}))
-    blocked = provider.execute("halt")
-    assert blocked.success is False
-    assert provider.execute("attach").success is True
-    assert provider.execute("halt").data["core"] == "halted"
-    assert provider.execute("resume").data["core"] == "running"
-
-
-def test_network_exec_returns_output():
-    provider = NetworkProvider(build_network_provider_config("ssh-test-1", "ssh", {}))
-    info = provider.execute("info")
-    assert info.data["protocol"] == "ssh"
-    result = provider.execute("exec", {"command": "uname -a"})
-    assert result.success is True
-    assert result.data["exit_code"] == 0
-
-
-def test_simulated_serial_echo_roundtrip():
-    provider = SimulatedSerialProvider("serial-sim-1")
-    assert provider.execute("open").success is True
-    provider.execute("write", {"text": "hello"})
-    read = provider.execute("read")
-    assert b"hello" in read.data["data"]
+def test_simulated_provider_is_rejected_even_for_agent_backing():
+    with pytest.raises(ValueError, match="simulated"):
+        registry.validate_provider_config(
+            "serial",
+            "serial-agent",
+            {"mode": "simulated"},
+            agent_backed=True,
+        )
 
 
 def test_network_real_exec_uses_allowed_commands(monkeypatch):

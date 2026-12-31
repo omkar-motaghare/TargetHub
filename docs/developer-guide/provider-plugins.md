@@ -48,7 +48,7 @@ class MySwitchPlugin:
 
 `validate` runs when an admin saves the capability and again before every session, so a bad configuration is
 reported early. `build` runs once per session. Power results are expected to carry `data.state` (`on`/`off`)
-so that the UI can show the board's state. `dd`, `http`, `simulated`, `real` and `agent` are built-in driver names
+so that the UI can show the board's state. `dd`, `http`, `real` and `agent` are built-in driver names
 and cannot be used.
 
 ## Installing a plugin

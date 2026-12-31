@@ -201,9 +201,6 @@ export default function SessionWorkspace() {
       </div>
 
       {message && <Toast kind="error" text={message} onDismiss={() => setMessage(null)} />}
-      {capability?.mode === 'simulated' && (
-        <div className="feedback info">This capability is simulated: no real hardware is being controlled.</div>
-      )}
       {!active && (
         <div className="card">
           This session is {session.status}. Open a new one from My reservations.

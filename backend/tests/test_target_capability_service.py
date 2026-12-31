@@ -100,20 +100,19 @@ def test_create_capability_requires_agent_and_resource_pair():
         )
 
 
-def test_create_capability_can_be_unmapped():
+def test_create_capability_rejects_unmapped_serial_without_real_port():
     service = _service()
-    created = service.create_capability(
-        "t1",
-        name="Serial",
-        capability_type="serial",
-        agent_id=None,
-        resource_id=None,
-        provider_key="serial-demo",
-        provider_config={},
-        enabled=True,
-    )
-    assert created.agent_id is None
-    assert created.resource_id is None
+    with pytest.raises(ConflictResource, match="no real backend"):
+        service.create_capability(
+            "t1",
+            name="Serial",
+            capability_type="serial",
+            agent_id=None,
+            resource_id=None,
+            provider_key="serial-demo",
+            provider_config={},
+            enabled=True,
+        )
 
 
 def test_create_capability_rejects_missing_agent():

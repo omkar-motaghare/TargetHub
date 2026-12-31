@@ -13,9 +13,8 @@ from typing import Any
 
 from app.providers.base import ProviderOperationResult, TargetProvider
 
-POWER_MODE_SIMULATED = "simulated"
 POWER_MODE_REAL = "real"
-POWER_ALLOWED_MODES = {POWER_MODE_SIMULATED, POWER_MODE_REAL}
+POWER_ALLOWED_MODES = {POWER_MODE_REAL}
 POWER_ALLOWED_COMMANDS = {"status", "on", "off", "reset", "cycle"}
 POWER_ALLOWED_AUTH_TYPES = {"none", "bearer", "basic"}
 ENV_NAME_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
@@ -40,7 +39,9 @@ def _as_env_name(value: object, *, name: str) -> str:
 
 
 def _as_mode(value: object) -> str:
-    candidate = str(value or POWER_MODE_SIMULATED).strip().lower()
+    candidate = str(value or "").strip().lower()
+    if candidate == "simulated":
+        raise ValueError("simulated power providers are no longer supported")
     if candidate not in POWER_ALLOWED_MODES:
         allowed = ", ".join(sorted(POWER_ALLOWED_MODES))
         raise ValueError(f"power provider mode must be one of: {allowed}")
@@ -72,7 +73,7 @@ def _as_bool(value: object, *, default: bool) -> bool:
 class PowerProviderConfig:
     provider_key: str
     provider_config: dict[str, Any] = field(default_factory=dict)
-    mode: str = POWER_MODE_SIMULATED
+    mode: str = POWER_MODE_REAL
     controller_url: str | None = None
     outlet_id: str | None = None
     timeout_seconds: float = 3.0
@@ -100,15 +101,6 @@ def build_power_provider_config(provider_key: str, provider_config: dict[str, An
         minimum=0.0,
         maximum=30.0,
     )
-
-    if mode == POWER_MODE_SIMULATED:
-        return PowerProviderConfig(
-            provider_key=provider_key,
-            provider_config=cfg,
-            mode=mode,
-            timeout_seconds=timeout_seconds,
-            cycle_delay_seconds=cycle_delay_seconds,
-        )
 
     controller_url = str(cfg.get("controller_url", "")).strip()
     if not controller_url:
@@ -154,9 +146,8 @@ def build_power_provider_config(provider_key: str, provider_config: dict[str, An
 
 
 class PowerProvider(TargetProvider):
-    """Power control provider with simulated + real HTTP controller modes.
+    """Power control provider for a real HTTP controller.
 
-    Simulated mode is the default and remains available for development.
     Real mode performs authenticated HTTP requests to a power-controller API:
 
     - `GET  {controller_url}/v1/outlets/{outlet_id}/status`
@@ -165,9 +156,6 @@ class PowerProvider(TargetProvider):
 
     capability_type = "power"
 
-    # Simulated power state shared per physical device (provider_key).
-    _state: dict[str, str] = {}
-
     def __init__(self, config: PowerProviderConfig) -> None:
         self.config = config
         self.provider_key = config.provider_key
@@ -175,25 +163,15 @@ class PowerProvider(TargetProvider):
     def operations(self) -> list[str]:
         return ["health", "status", "on", "off", "reset", "cycle"]
 
-    def _current(self) -> str:
-        return self._state.get(self.provider_key, "off")
-
-    def _set(self, value: str) -> None:
-        self._state[self.provider_key] = value
-
-    def _is_real(self) -> bool:
-        return self.config.mode == POWER_MODE_REAL
-
     def _mode_label(self) -> str:
-        return POWER_MODE_REAL if self._is_real() else POWER_MODE_SIMULATED
+        return POWER_MODE_REAL
 
     def _base_metadata(self) -> dict[str, Any]:
         payload = {
             "provider_key": self.provider_key,
             "mode": self._mode_label(),
         }
-        if self._is_real():
-            payload["outlet_id"] = self.config.outlet_id
+        payload["outlet_id"] = self.config.outlet_id
         return payload
 
     def _validated_params(self, operation: str, params: dict[str, Any] | None) -> dict[str, Any]:
@@ -212,8 +190,6 @@ class PowerProvider(TargetProvider):
 
     def _build_headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
-        if not self._is_real():
-            return headers
         if self.config.auth_type == "none":
             return headers
         if self.config.auth_type == "bearer":
@@ -338,12 +314,6 @@ class PowerProvider(TargetProvider):
         )
 
     def health_check(self) -> ProviderOperationResult:
-        if not self._is_real():
-            return ProviderOperationResult(
-                True,
-                "Power provider is available",
-                {**self._base_metadata(), "power": self._current()},
-            )
         status = self._real_status()
         if not status.success:
             return ProviderOperationResult(False, status.message, self._base_metadata())
@@ -355,35 +325,6 @@ class PowerProvider(TargetProvider):
                 validated_params = self._validated_params(operation, params)
             except ValueError as exc:
                 return ProviderOperationResult(False, str(exc))
-
-            if not self._is_real():
-                if operation == "status":
-                    return ProviderOperationResult(
-                        True,
-                        "Power status",
-                        {"provider_key": self.provider_key, "power": self._current(), "mode": POWER_MODE_SIMULATED},
-                    )
-                if operation == "on":
-                    self._set("on")
-                    return ProviderOperationResult(True, "Powered on", {"power": "on", "mode": POWER_MODE_SIMULATED})
-                if operation == "off":
-                    self._set("off")
-                    return ProviderOperationResult(True, "Powered off", {"power": "off", "mode": POWER_MODE_SIMULATED})
-                if operation == "reset":
-                    self._set("on")
-                    return ProviderOperationResult(
-                        True,
-                        "Target reset issued",
-                        {"power": "on", "mode": POWER_MODE_SIMULATED},
-                    )
-                if operation == "cycle":
-                    self._set("off")
-                    self._set("on")
-                    return ProviderOperationResult(
-                        True,
-                        "Power cycled",
-                        {"power": "on", "mode": POWER_MODE_SIMULATED},
-                    )
 
             if operation == "status":
                 return self._real_status()

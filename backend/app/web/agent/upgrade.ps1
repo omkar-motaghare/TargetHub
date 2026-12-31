@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
   [string]$TargetHubUrl = 'http://10.91.123.145:5051',
-  [string]$ExpectedAgentSha256 = '07d3ec6996d306e19377b4717a80c3e4811c28156fed164a7b55a79cc947db0d'
+  [string]$ExpectedAgentSha256 = '57860841d94d20c92d7cbc48e983b7bb8625b05abe216e9fc19961a1e7163f33'
 )
 
 $ErrorActionPreference = 'Stop'

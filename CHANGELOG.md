@@ -5,6 +5,9 @@
 ### Changed
 - Target tags and reserve-any-by-tag flows were removed. Waitlists and reports now operate on explicit targets.
 - Power capabilities are DD-only; Agent GPIO and generic HTTP power controllers are no longer supported.
+- Provider demonstration modes and built-in Agent virtual serial resources were removed. Existing
+  legacy capabilities and Agent resources are cleaned by migration; only real Agent, DD, HTTP bridge,
+  or plugin-backed paths can execute.
 
 ### Added
 - Browser SSH and Telnet terminals: Agent-terminated Paramiko/IAC sessions over a
@@ -68,8 +71,9 @@
 
 ### Upgrade notes
 - Migrations run automatically on startup. Back up before upgrading. The current head is
-  `20261228_01`, including centralized Agent configuration and the per-session terminal generation
-  used to reject stale SSH/Telnet reconnect and close operations.
+  `20261231_02`, including centralized Agent configuration, the per-session terminal generation
+  used to reject stale SSH/Telnet reconnect and close operations, and removal of legacy
+  demonstration capabilities.
 - Deploy and migrate the Hub before upgrading Agents. Then replace/reinstall the Agent runtime on every
   rig that will use browser SSH/Telnet and verify it returns online. Existing Agents can retain serial,
   DD and raw tunnel workflows, but must run the matching latest runtime for browser terminals.

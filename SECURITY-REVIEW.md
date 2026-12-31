@@ -78,7 +78,7 @@ Remove the hardcoded fallback/default value; fail startup (raise) if `SECRET_KEY
 The project's own architecture docs explicitly state `provider_key`/`provider_config` are meant to be "internal implementation fields... not part of the normal team-admin workflow" and that the UI should "avoid showing provider_config JSON or Linux paths" — confirming this data is not meant to be exposed to ordinary users, yet the API enforces no such restriction.
 
 **Impact:**
-Any team member with a valid TargetHub login (not just admins, not just users who have reserved that target) can enumerate internal Agent/resource identifiers, device paths, and any operator-entered `provider_config` values (which could include real hardware controller credentials such as PDU/SSH/network-device secrets for non-simulated providers) for every target in the lab.
+Any team member with a valid TargetHub login (not just admins, not just users who have reserved that target) can enumerate internal Agent/resource identifiers, device paths, and any operator-entered `provider_config` values (which could include real hardware controller credentials such as PDU/SSH/network-device secrets) for every target in the lab.
 
 **Evidence:**
 Traced `target_capabilities.py`/`targets.py` route dependencies and `TargetCapabilityResponse` schema fields; confirmed via `backend/tests/test_auth_rbac.py` that only *write* operations on capabilities are role-tested (`test_ordinary_user_cannot_add_capability`) — read access is never restricted in code or tests.

@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from app.core.config import settings
 from app.providers.dd_power import DDPowerProvider, build_dd_config
 from tests.helpers import api_client, auth, bootstrap, create_user, open_session, reserve
 
@@ -304,10 +303,9 @@ def test_server_only_lab_without_agents(dd, api_key, tmp_path, monkeypatch):
         assert locked.status_code == 409 and "emergency lock" in locked.json()["detail"]
 
 
-def test_simulated_power_is_refused_in_production(tmp_path, monkeypatch):
+def test_simulated_power_is_always_refused(tmp_path, monkeypatch):
     with api_client(tmp_path, monkeypatch) as (client, _db):
         admin = bootstrap(client)
-        monkeypatch.setattr(settings, "allow_simulated_providers", False)
         for config in ({}, {"driver": "simulated"}, {"mode": "simulated"}):
             response = client.post(
                 "/api/v1/targets",
@@ -316,14 +314,6 @@ def test_simulated_power_is_refused_in_production(tmp_path, monkeypatch):
                 headers=auth(admin),
             )
             assert response.status_code == 409, (config, response.text)
-        monkeypatch.setattr(settings, "allow_simulated_providers", True)
-        ok = client.post(
-            "/api/v1/targets",
-            json={"name": "DEMO", "capabilities": [
-                {"name": "Power", "capability_type": "power", "provider_config": {"driver": "simulated"}}]},
-            headers=auth(admin),
-        )
-        assert ok.status_code == 201 and ok.json()["capabilities"][0]["mode"] == "simulated"
 
 
 def test_agent_dd_backend(dd, monkeypatch):

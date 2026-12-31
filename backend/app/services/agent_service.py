@@ -18,6 +18,15 @@ ENROLLMENT_TTL_MINUTES = 30
 AGENT_OFFLINE_AFTER_SECONDS = int(os.getenv("TARGETHUB_AGENT_OFFLINE_AFTER_SECONDS", "45"))
 
 
+def _removed_demo_resource(item) -> bool:
+    metadata = getattr(item, "metadata", getattr(item, "resource_metadata", None))
+    return (
+        str(getattr(item, "resource_key", "")).startswith("sim://")
+        or isinstance(metadata, dict)
+        and metadata.get("simulated") is True
+    )
+
+
 class AgentService:
     def __init__(self, repository: AgentRepository):
         self.repository = repository
@@ -250,13 +259,13 @@ class AgentService:
         existing_by_key = {
             (item.resource_key, item.resource_type): item
             for item in agent.resources
-            if item.resource_type != "deploy"
+            if item.resource_type != "deploy" and not _removed_demo_resource(item)
         }
         seen_keys: set[tuple[str, str]] = set()
         next_resources: list[AgentResource] = []
 
         for item in resources:
-            if item.resource_type == "deploy":
+            if item.resource_type == "deploy" or _removed_demo_resource(item):
                 continue
             key = (item.resource_key, item.resource_type)
             if key in seen_keys:

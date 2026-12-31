@@ -29,15 +29,13 @@ def test_platform_is_supported(agent):
     agent.ensure_supported_platform()
 
 
-def test_simulated_board_console_through_router(agent):
+def test_simulated_serial_resource_is_refused(agent):
     router = agent.OperationRouter({"resources": []})
     base = {"session_id": "s1", "resource_id": "r1", "resource_key": "sim://board", "resource_type": "serial",
             "resource_metadata": {"simulated": True}}
-    assert router.execute({**base, "operation": "open", "params": {}})["success"]
-    assert router.execute({**base, "operation": "write", "params": {"text": "hello\n"}})["success"]
-    read = router.execute({**base, "operation": "read", "params": {"size": 4096, "wait_ms": 1000}})
-    assert read["success"] and "hello" in read["data"]["data_text"]
-    assert router.execute({**base, "operation": "close", "params": {}})["success"]
+    result = router.execute({**base, "operation": "open", "params": {}})
+    assert result["success"] is False
+    assert "not allowed" in result["message"]
 
 
 def test_unknown_serial_path_is_refused(agent):
